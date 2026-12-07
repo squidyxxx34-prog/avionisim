@@ -69,6 +69,9 @@
       <label>Qualité
         <select id="quality"><option value="0.6">Basse (mobile)</option><option value="1">Moyenne</option><option value="1.5">Haute</option></select>
       </label>
+      <label>Imagerie du sol
+        <select id="imagery"><option value="esri">Satellite HD (Esri)</option><option value="eox">Sentinel-2 (EOX)</option><option value="off">Aucune (couleurs)</option></select>
+      </label>
       <label class="chk"><input id="aRudder" type="checkbox" checked> Palonnier auto</label>
       <label class="chk"><input id="aStab" type="checkbox" checked> Auto-trim</label>
       <label class="chk"><input id="tilt" type="checkbox"> Pilotage par inclinaison</label>
@@ -78,7 +81,7 @@
       <button id="fly">✈ DÉCOLLER</button>
       <button id="resume" class="hidden">Reprendre</button>
     </div>
-    <p class="attrib">Relief : Mapzen Terrarium / AWS Open Data · Imagerie : <a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless 2020 © EOX IT Services</a> (données Copernicus modifiées, CC BY-NC-SA 4.0) · Aéroports : OurAirports · Bâtiments : © contributeurs OpenStreetMap</p>
+    <p class="attrib">Relief : Mapzen Terrarium / AWS Open Data · Imagerie HD : © Esri, Maxar, Earthstar Geographics, GIS User Community · Imagerie alternative : <a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless 2020 © EOX IT Services</a> (CC BY-NC-SA 4.0) · Aéroports : OurAirports · Bâtiments : © contributeurs OpenStreetMap</p>
     <details class="help">
       <summary>Commandes</summary>
       <p><b>Clavier</b> : ↑↓ / W S tangage · ←→ / A D roulis · Q E palonnier · Shift/Ctrl ou +/− gaz (0-9 direct) · F / Y volets · G train · B / Espace freins · [ ] trim · N aérofreins · T reverse · H pilote auto · K parachute CAPS · C vue · P pause · I PFD · R recommencer · M son · Entrée chat · ⏩ accélération du temps.</p>

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { IN, OUT, T, height, isWater, fbm, threshold, toLatLon } from './terrain.js';
 import { buildOSM } from './osm.js';
+import { TerrainLOD } from './lod.js';
 
 function rng(seed) { return () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const canvasTex = (cv, repeat) => { const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; } return t; };
@@ -59,14 +60,16 @@ function runwayTexture(rw) {
   return canvasTex(cv);
 }
 
+// nuages : texture alpha pure (DataTexture) — évite le bruit coloré des canvas transparents sur iOS/Safari
 function cloudTexture() {
-  const cv = document.createElement('canvas'); cv.width = cv.height = 128; const g = cv.getContext('2d');
-  for (let i = 0; i < 14; i++) {
-    const x = 34 + Math.random() * 60, y = 40 + Math.random() * 48, r = 18 + Math.random() * 28;
-    const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(255,255,255,0.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  const S = 128, d = new Uint8Array(S * S * 4), blobs = [];
+  for (let i = 0; i < 14; i++) blobs.push([34 + Math.random() * 60, 40 + Math.random() * 48, 18 + Math.random() * 28]);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let a = 0; for (const [bx, by, r] of blobs) { const t = Math.max(0, 1 - Math.hypot(x - bx, y - by) / r); a = a + (1 - a) * t * 0.55; }
+    const k = (y * S + x) * 4; d[k] = d[k + 1] = d[k + 2] = 255; d[k + 3] = Math.round(a * 255);
   }
-  return canvasTex(cv);
+  const t = new THREE.DataTexture(d, S, S); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
+  return t;
 }
 
 const COL = { grass: new THREE.Color('#5f7d3c'), grass2: new THREE.Color('#86904c'), field: new THREE.Color('#a59a5c'), forest: new THREE.Color('#34502b'), rock: new THREE.Color('#7b7368'), snow: new THREE.Color('#f1f3f6'), sand: new THREE.Color('#cdbf90'), sea: new THREE.Color('#2b5674'), dry: new THREE.Color('#a68f63') };
@@ -85,8 +88,10 @@ function colorAt(c, x, z, h, ny, water, lat) {
   return c;
 }
 
-export function buildWorld(scene, quality = 1) {
+export function buildWorld(scene, quality = 1, opts = {}) {
   makeTextures();
+  const lod = opts.imagery && opts.imagery !== 'off' ? new TerrainLOD(scene, { source: opts.imagery, mobile: quality < 1, anisotropy: opts.anisotropy || 4 }) : null;
+  let fallback = [];
   const HORIZON = new THREE.Color('#bcd3ea');
   scene.fog = new THREE.Fog(HORIZON, 5000, 70000 + quality * 15000);
   scene.add(new THREE.HemisphereLight('#dbe9ff', '#5a6b3a', 1.0));
@@ -180,10 +185,9 @@ export function buildWorld(scene, quality = 1) {
     area = new THREE.Group(); scene.add(area); papis = []; airportGroups.clear();
     const R = rng(1234 + T.gen), tex = T.tex || {};
     const holes = (tex.patches || []).map(p => ({ x0: p.cx - p.half, x1: p.cx + p.half, z0: p.cz - p.half, z1: p.cz + p.half }));
-    area.add(terrainMesh(IN, T.H, T.W, tex.inner, { holes }));
-    (tex.patches || []).forEach((p, i) => area.add(terrainMesh(IN, T.H, T.W, p.m, { only: holes[i] })));
     const lim = IN.size / 2 - IN.step * 2;
-    area.add(terrainMesh(OUT, T.HO, T.WO, tex.outer, { lower: 6, holes: [{ x0: -lim, x1: lim, z0: -lim, z1: lim }] }));
+    fallback = [terrainMesh(IN, T.H, T.W, tex.inner, { holes }), ...(tex.patches || []).map((p, i) => terrainMesh(IN, T.H, T.W, p.m, { only: holes[i] })), terrainMesh(OUT, T.HO, T.WO, tex.outer, { lower: 6, holes: [{ x0: -lim, x1: lim, z0: -lim, z1: lim }] })];
+    fallback.forEach(m => area.add(m));
     for (const rw of T.runways) {
       area.add(runwayMesh(rw));
       for (const end of [0, 1]) {
@@ -204,7 +208,7 @@ export function buildWorld(scene, quality = 1) {
     }
     for (const ap of T.airports) { const g = genericAirport(ap); area.add(g); airportGroups.set(ap.icao, { generic: g }); }
     // forêts : placées sur les pixels « bois » de l'imagerie (ou au bruit sans imagerie)
-    const nT = Math.round((tex.inner ? 2200 : 4500) * quality), trees = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 6), new THREE.MeshLambertMaterial({ color: '#2f4b27' }), nT);
+    const nT = Math.round((lod ? 0 : tex.inner ? 2200 : 4500) * quality), trees = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 6), new THREE.MeshLambertMaterial({ color: '#2f4b27' }), nT);
     let samp = null;
     if (tex.inner) { const s = document.createElement('canvas'); s.width = s.height = 256; const g2 = s.getContext('2d', { willReadFrequently: true }); g2.drawImage(tex.inner.canvas, 0, 0, 256, 256); samp = { d: g2.getImageData(0, 0, 256, 256).data, m: tex.inner }; }
     const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
@@ -252,8 +256,10 @@ export function buildWorld(scene, quality = 1) {
       if (r.tower) ap.tower = r.tower;
       return r.count;
     },
+    lod,
     update(cam) {
       sky.position.copy(cam.position);
+      if (lod) { lod.update(cam); const show = !lod.ready; for (const m of fallback) m.visible = show; }
       for (const c of clouds.children) {
         const wx = c.position.x + clouds.position.x - cam.position.x, wz = c.position.z + clouds.position.z - cam.position.z;
         if (wx > 30000) c.position.x -= 60000; else if (wx < -30000) c.position.x += 60000;

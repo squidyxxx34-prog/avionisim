@@ -174,6 +174,7 @@ export class Plane {
     const hg = Math.max(0.5, this.pos.y - env.height(this.pos.x, this.pos.z));
     this.agl = hg - d.gear.h;
     const ge = (16 * hg / d.b) ** 2, phi = ge / (1 + ge);
+    CL *= 1 + 0.15 * (1 - phi); // effet de sol : surcroît de portance (coussin à l'arrondi)
     let CD = d.CD0 + fl.cd + d.gear.cd * this.gearPos + 0.07 * this.spoiler + this.k * phi * CL * CL + 0.5 * beta * beta + 1.2 * Math.sin(alpha) ** 2 * sf;
     const mc = d.mcrit || 0.7;
     if (this.mach > mc) CD += 25 * (this.mach - mc) ** 3;

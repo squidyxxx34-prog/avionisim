@@ -6,6 +6,9 @@ const D2R = Math.PI / 180;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const wrap = (a) => ((a + 540) % 360) - 180;
 
+// réglages de l'arrondi automatique (optimisés au banc d'essai)
+export const FLARE = { tauG: 3.0, tauA: 5, tauH: 5.75, start: 1.25, vsTD: 0.3, idleG: 1.5, idleA: 0.3, maxPG: 12, maxPA: 8, rate: 2, kr: 4.5, down: 1, kpa: 20, mode: 'rate', kp: 0.045, ki: 0.03, kgA: 3, kgG: 2 };
+
 export function destPoint(lat, lon, brg, dist) {
   const R = 6371000, d = dist / R, b = brg * D2R, p1 = lat * D2R, l1 = lon * D2R;
   const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(b));
@@ -30,7 +33,7 @@ export class Route {
     this.dep = AIRPORTS_DB.find(a => a.icao === depIcao); this.dest = AIRPORTS_DB.find(a => a.icao === destIcao); this.def = def;
     this.land = bestLanding(destIcao, windFrom, def.minRwy);
     this.thr = [this.land.lat, this.land.lon];
-    this.fafNm = def.airliner || def.engine.type === 'jet' ? 10 : 6;
+    this.fafNm = def.airliner || def.engine.type === 'jet' ? 7 : 5;
     this.faf = destPoint(this.land.lat, this.land.lon, (this.land.hdg + 180) % 360, this.fafNm * NM);
     const nm = gcDist(this.dep.lat, this.dep.lon, this.dest.lat, this.dest.lon) / NM;
     this.totalNm = nm;
@@ -69,25 +72,46 @@ export class Route {
       if (fafNmTo < 14 && ctl.flaps < 1 && d.flaps.length > 1) ctl.flaps = 1;
       if (fafNmTo < 2.5 || (along > 0 && along < (this.fafNm + 2) * NM && Math.abs(cross) < 2500 && Math.abs(wrap(pl.euler().hdg - hdgR)) < 75)) this.phase = 'APP';
     } else if (this.phase === 'APP' || this.phase === 'FIN') {
-      const k = this.phase === 'FIN' ? 0.035 : 0.02;
-      ap.hdg = Math.round((hdgR + clamp(-cross * k, -35, 35) + 360) % 360);
-      if (this.phase === 'APP') { ap.alt = Math.max(fafAlt, gpAlt); if (pl.pos.y >= gpAlt - 20 && Math.abs(cross) < 600) { this.phase = 'FIN'; } }
-      else { ap.alt = gpAlt; ap.vsT = -Math.tan(3 * D2R) * Math.hypot(pl.vel.x, pl.vel.z) + clamp((gpAlt - pl.pos.y) * 0.12, -2.5, 2.5); }
-      ap.spd = this.phase === 'FIN' ? vappr : vappr + 25;
+      // guidage d'axe par point visé (pure pursuit) + correction de dérive (vent)
+      const L = (this.phase === 'FIN' ? 450 : 900) * (d.mtow > 150000 ? 2 : 1), e0 = pl.euler();
+      const trk = Math.atan2(pl.vel.x, -pl.vel.z) / D2R, dr0 = Math.hypot(pl.vel.x, pl.vel.z) > 20 ? clamp(wrap(trk - e0.hdg), -12, 12) : 0;
+      this.drift = (this.drift || 0) + (dr0 - (this.drift || 0)) * Math.min(1, dt * 0.25); const drift = this.drift; // dérive filtrée (vent)
+      const want = hdgR + clamp(-Math.atan2(cross, L) / D2R, -40, 40);
+      ap.hdg = ((want - drift) % 360 + 360) % 360;
+      if (this.phase === 'APP') { ap.alt = Math.max(fafAlt, gpAlt); if (pl.pos.y >= gpAlt - 20 && Math.abs(cross) < 200 && Math.abs(wrap(e0.hdg - hdgR)) < 15) { this.phase = 'FIN'; } }
+      else {
+        ap.alt = gpAlt; ap.vsT = -Math.tan(3 * D2R) * Math.hypot(pl.vel.x, pl.vel.z) + clamp((gpAlt - pl.pos.y) * 0.12, -2.5, 2.5);
+        if (gpAlt - pl.pos.y > 40) ap.vsT = Math.max(ap.vsT, 0); // sous le plan : palier jusqu'à reprise du plan
+      }
+      ap.spd = along > 4 * NM ? vappr + 30 : vappr; // approche décélérée : rapide jusqu'à 4 NM
       ctl.gearDown = true;
       if (this.phase === 'FIN' || along < (this.fafNm + 1) * NM) ctl.flaps = Math.max(ctl.flaps, Math.min(d.flaps.length - 1, along < (this.fafNm - 1) * NM ? d.flaps.length - 1 : Math.ceil((d.flaps.length - 1) / 2)));
-      const tauF = this.def.airliner ? (this.def.mtow > 75000 ? 4.6 : 3.8) : 2.6;
-      if (this.phase === 'FIN' && ra < Math.min(40, tauF * Math.max(1, -pl.vel.y))) this.phase = 'FLARE';
+      const tauF = this.def.airliner ? (this.def.mtow > 150000 ? FLARE.tauH : FLARE.tauA) : FLARE.tauG;
+      const hR = Math.min(ra, pl.pos.y - thrElev - d.gear.h);
+      if (this.phase === 'FIN' && along < 700 && ra < Math.min(45, tauF * FLARE.start * Math.max(1, -pl.vel.y))) this.phase = 'FLARE';
+      else if (this.phase === 'FIN' && along > 1500 && (ra < 30 || hR < 25)) { // trop bas loin de la piste : remise de gaz
+        this.phase = 'APP'; ap.vsT = null; ap.alt = fafAlt + 500 * FT; info.msg = 'Remise de gaz — trop bas, nouvelle approche'; this.ga = (this.ga || 0) + 1;
+      }
     } else if (this.phase === 'FLARE') {
-      const e = pl.euler();
-      if (this.p0 === undefined) { this.p0 = e.pitch; this.ra0 = Math.max(ra, 1); }
-      const maxP = (this.def.airliner ? 8.5 : 12) * D2R, tau = this.def.airliner ? (this.def.mtow > 75000 ? 4.6 : 3.8) : 2.6;
-      const vsT = -Math.max(0.4, Math.max(0, ra) / tau), vs = pl.vel.y;
-      const cand = clamp(this.p0 + 0.04 * (vsT - vs), this.p0, maxP);
-      this.pT = Math.max(this.pT ?? this.p0, cand); ap.pitchT = this.pT; // on ne rend jamais la main en arrondi
+      const e = pl.euler(), F = FLARE, air = this.def.airliner;
+      if (this.p0 === undefined) { this.p0 = e.pitch; this.pI = 0; }
+      const tau = air ? (this.def.mtow > 150000 ? F.tauH : F.tauA) : F.tauG, maxP = (air ? F.maxPA : F.maxPG) * D2R;
+      const hR = ra; // au-dessus de la piste (l'arrondi ne démarre qu'à proximité du seuil)
+      const vsT = -(F.vsTD + Math.max(0, hR) / tau), vs = pl.vel.y;
+      this.pI = clamp(this.pI + (vsT - vs) * F.ki * dt, -0.05, 0.12);
+      const cand = clamp(this.p0 + F.kp * (vsT - vs) + this.pI, this.p0, maxP);
+      if (F.mode === 'vs') { ap.pitchT = null; ap.vsT = vsT; ap.flare = true; ap.kf = air ? F.kgA : F.kgG; ap.hdg = Math.round(hdgR); ap.spd = vappr; if (ra < (air ? F.idleA : F.idleG)) ap.idle = true; info.phase = this.phase; return info; }
+      if (F.mode === 'rate') {
+        const prv = this.pT ?? this.p0, dot = clamp(F.kr * (vsT - vs), -F.down, F.rate) * D2R;
+        this.pT = clamp(prv + dot * dt, this.p0 - 2 * D2R, maxP); ap.pitchT = this.pT; ap.kpa = F.kpa;
+        ap.hdg = ((hdgR - clamp(cross * 0.04, -4, 4)) % 360 + 360) % 360; ap.spd = vappr;
+        if (hR < (air ? F.idleA : F.idleG) || vs > 0.3) ap.idle = true;
+        info.phase = this.phase; return info;
+      }
+      const prev = this.pT ?? this.p0;
+      this.pT = vs > 0.25 ? prev : Math.max(prev, Math.min(cand, prev + F.rate * D2R * dt)); ap.pitchT = this.pT; // on ne rend jamais la main en arrondi
       ap.hdg = Math.round(hdgR); ap.spd = vappr;
-      if (vs > 0.2) ap.idle = true;
-      if (ra < (this.def.airliner ? 5 : 8)) ap.idle = true;
+      if (ra < (air ? F.idleA : F.idleG)) ap.idle = true;
     }
     info.phase = this.phase;
     return info;
@@ -97,7 +121,7 @@ export class Route {
     if ((this.phase === 'FLARE' || this.phase === 'ROLL') && pl.onGround) {
       this.phase = 'ROLL'; info.phase = 'ROLL';
       const ias = pl.ias / KT, e = pl.euler();
-      ctl.throttle = 0; ctl.rev = !!this.def.engine.rev && ias > 60; ctl.brake = ias > 5 ? 0.7 : 1;
+      ctl.throttle = 0; ctl.rev = !!this.def.engine.rev && ias > 60; ctl.brake = ias > 5 ? 0.9 : 1;
       info.yaw = clamp(-cross * 0.04 - wrap(e.hdg - hdgR) * 0.12, -1, 1);
       if (ias < 20) { this.phase = 'DONE'; ctl.rev = false; info.phase = 'DONE'; info.arrived = true; }
     }

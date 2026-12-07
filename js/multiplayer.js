@@ -34,8 +34,8 @@ function localTransport(roomId) {
 
 function labelSprite() {
   const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
-  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, sizeAttenuation: false, depthTest: false, transparent: true }));
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.premultiplyAlpha = true;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, sizeAttenuation: false, depthTest: false, transparent: true, premultipliedAlpha: true }));
   sp.scale.set(0.16, 0.04, 1); sp.renderOrder = 10;
   sp.userData.draw = (l1, l2) => {
     const g = cv.getContext('2d'); g.clearRect(0, 0, 256, 64);

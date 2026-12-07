@@ -19,7 +19,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
 // --- réglages persistants
-const DEF = { ac: 'c172', apt: 'LFMT', rwy: '0:0', spawn: 'rwy', windDir: 340, windKt: 6, turb: 1, quality: isTouch ? 0.6 : 1, aRudder: true, aStab: true, tilt: false, invert: false, muted: false, pfd: true, pname: '', mp: false, room: '', dest: '' };
+const DEF = { ac: 'c172', apt: 'LFMT', rwy: '0:0', spawn: 'rwy', windDir: 340, windKt: 6, turb: 1, quality: isTouch ? 0.6 : 1, aRudder: true, aStab: true, tilt: false, invert: false, muted: false, pfd: true, pname: '', mp: false, room: '', dest: '', imagery: 'esri' };
 let S = { ...DEF };
 try { S = { ...DEF, ...JSON.parse(localStorage.getItem('avionisim') || '{}') }; } catch { }
 if (!['rwy', 'final', 'cruise'].includes(S.spawn)) S.spawn = 'rwy';
@@ -32,7 +32,7 @@ renderer.setSize(innerWidth, innerHeight); renderer.setClearColor('#c4d8ec');
 renderer.shadowMap.enabled = S.quality >= 1; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.1, 150000);
-const world = buildWorld(scene, S.quality);
+const world = buildWorld(scene, S.quality, { imagery: S.imagery, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) });
 // reflets du ciel pour les matériaux PBR des avions
 {
   const pm = new THREE.PMREMGenerator(renderer), es = new THREE.Scene();
@@ -104,7 +104,7 @@ function buildMenu() {
     cards.appendChild(b);
   }
   fillAirports(); fillDest();
-  $('spawn').value = S.spawn; $('windDir').value = S.windDir; $('windKt').value = S.windKt; $('turb').value = S.turb; $('quality').value = String(S.quality);
+  $('spawn').value = S.spawn; $('windDir').value = S.windDir; $('windKt').value = S.windKt; $('turb').value = S.turb; $('quality').value = String(S.quality); $('imagery').value = S.imagery;
   $('pname').value = S.pname; $('mp').checked = S.mp; $('room').value = S.room;
   $('aRudder').checked = S.aRudder; $('aStab').checked = S.aStab; $('tilt').checked = S.tilt; $('invert').checked = S.invert;
 }
@@ -156,7 +156,7 @@ function readMenu() {
   S.dest = $('dest').value;
   S.apt = $('apt').value; S.rwy = $('rwy').value;
   S.spawn = $('spawn').value; S.windDir = +$('windDir').value || 0; S.windKt = clamp(+$('windKt').value || 0, 0, 60); S.turb = +$('turb').value;
-  const q = +$('quality').value; if (q !== S.quality) { S.quality = q; save(); location.reload(); return false; }
+  const q = +$('quality').value, im = $('imagery').value; if (q !== S.quality || im !== S.imagery) { S.quality = q; S.imagery = im; save(); location.reload(); return false; }
   S.pname = $('pname').value.trim(); S.mp = $('mp').checked; S.room = $('room').value.trim().replace(/[^\w-]/g, '').slice(0, 20);
   S.aRudder = $('aRudder').checked; S.aStab = $('aStab').checked; S.tilt = $('tilt').checked; S.invert = $('invert').checked; save();
   return true;
@@ -190,13 +190,13 @@ function onCommit(off) {
 async function loadAreaUI(lat, lon, icao) {
   $('loading').classList.remove('hidden');
   try {
-    const A = await buildArea(lat, lon, { quality: S.quality, onStatus: (m) => { $('loadMsg').textContent = m; } });
+    const A = await buildArea(lat, lon, { quality: S.quality, imagery: false, onStatus: (m) => { $('loadMsg').textContent = m; } });
     $('loadMsg').textContent = 'Construction de l\'aéroport…';
     await new Promise(r => setTimeout(r, 20));
     onCommit(commitArea(A)); areaIcao = icao; T.main = A.nearest;
   } finally { $('loading').classList.add('hidden'); }
   if (!T.real) hud.show('Relief réel indisponible (hors ligne) — terrain procédural', 4000, '#ffb020');
-  else if (!T.tex || !T.tex.inner) hud.show('Imagerie satellite indisponible — couleurs procédurales', 3500, '#ffb020');
+
 }
 async function ensureArea(icao) {
   while (areaJob) await areaJob.catch(() => { });
@@ -210,7 +210,7 @@ function streamArea() {
   if (areaJob || !pl || !T.ready) return;
   if (Math.hypot(pl.pos.x, pl.pos.z) < 14000) return;
   const [la, lo] = toLatLon(pl.pos.x, pl.pos.z), high = pl.agl > 4000;
-  areaJob = buildArea(la, lo, { quality: high ? Math.min(S.quality, 0.6) : S.quality, patches: !high }).then(A => {
+  areaJob = buildArea(la, lo, { quality: high ? Math.min(S.quality, 0.6) : S.quality, patches: !high, imagery: false }).then(A => {
     const off = commitArea(A); T.main = A.nearest; areaIcao = null; onCommit(off);
   }).catch(() => { }).finally(() => { areaJob = null; });
 }
@@ -298,7 +298,8 @@ function action(a) {
     case 'pfd': S.pfd = !S.pfd; save(); break;
     case 'tacc': {
       const nxt = TACC[(TACC.indexOf(tacc) + 1) % TACC.length];
-      if (nxt > 2 && !(ap.on && !pl.onGround && pl.agl > 900)) { tacc = 1; hud.show('Accélération ×4+ : pilote auto en vol, au-dessus de 3 000 ft', 2200, '#ffb020'); break; }
+      const mx = !ap.on || pl.onGround || pl.agl < 120 ? 2 : pl.agl < 900 ? 4 : 16;
+      if (nxt > mx) { tacc = 1; hud.show(mx === 2 ? 'Accélération ×4+ : pilote auto en vol' : 'Max ×4 sous 3 000 ft', 2000, '#ffb020'); break; }
       tacc = nxt; hud.show('Temps ×' + tacc, 1000, '#fff'); break;
     }
     case 'chat': {
@@ -355,8 +356,9 @@ function updateCamera(dt) {
 function handleEvents() {
   for (const ev of pl.events) {
     if (ev.type === 'landing') {
-      const f = Math.round(ev.fpm), q = f > -60 ? 'BUTTER ! 🧈' : f > -180 ? 'Doux' : f > -360 ? 'Correct' : f > -600 ? 'Ferme' : 'Dur !';
-      hud.show(`Touché : ${f} ft/min · ${ev.g.toFixed(2)} G — ${q}${ev.surf !== 'rwy' ? ' (hors piste)' : ''}`, 6000, f > -360 ? '#7CFC9A' : '#ffb020');
+      const f = Math.round(ev.fpm), big = def.airliner, T1 = big ? [-100, -300, -500, -700] : [-60, -180, -360, -600];
+      const q = f > T1[0] ? 'BUTTER ! 🧈' : f > T1[1] ? 'Doux' : f > T1[2] ? 'Correct' : f > T1[3] ? 'Ferme' : 'Dur !';
+      hud.show(`Touché : ${f} ft/min · ${ev.g.toFixed(2)} G — ${q}${ev.surf !== 'rwy' ? ' (hors piste)' : ''}`, 6000, f > T1[2] ? '#7CFC9A' : '#ffb020');
       sound.thump(Math.min(1, -f / 500));
     } else if (ev.type === 'crash') {
       $('crashMsg').textContent = ev.reason; $('crash').classList.remove('hidden'); sound.thump(1); ap.off();
@@ -416,6 +418,37 @@ function callout(ra) {
 }
 
 // --- boucle
+function physicsTick(dt) {
+  const taccMax = !ap.on || pl.onGround || pl.agl < 120 ? 2 : pl.agl < 900 ? 4 : 16;
+  if (route && (route.phase === 'FLARE' || route.phase === 'ROLL')) tacc = 1;
+  if (tacc > taccMax) { tacc = taccMax; hud.show('Temps ×' + tacc, 1200, '#fff'); }
+  if (route) {
+    navInfo = route.update(pl, ap, ctl, dt);
+    if (navInfo.msg) hud.show(navInfo.msg, 4000, '#ffb020');
+    if (navInfo.arrived && !arrivedShown) { arrivedShown = true; hud.show(`✈ Arrivé à ${route.dest.name} — bravo !`, 7000, '#7CFC9A'); }
+  } else navInfo = null;
+  const rolling = route && (route.phase === 'ROLL' || route.phase === 'DONE');
+  if (!rolling) { ctl.brake = input.brake; } else ctl.brake = Math.max(ctl.brake, input.brake);
+  if (!ap.athr && !rolling) ctl.throttle = input.throttle;
+  const STEP = tacc > 2 ? 1 / 100 : DT;
+  acc += dt * tacc; let n = 0;
+  while (acc >= STEP && n < 60) {
+    pin.pitch = input.pitch; pin.roll = input.roll; pin.yaw = rolling && navInfo && navInfo.yaw !== undefined && Math.abs(input.yaw) < 0.1 ? navInfo.yaw : input.yaw;
+    cOut.throttle = undefined; cOut.alphaFloor = false;
+    computeControls(pl, pin, ap, { rudder: S.aRudder, stab: S.aStab }, STEP, cOut);
+    ctl.de = cOut.de; ctl.da = cOut.da; ctl.dr = cOut.dr;
+    if (ap.athr && cOut.throttle !== undefined) { ctl.throttle = cOut.throttle; input.throttle = cOut.throttle; }
+    if (def.airbus && cOut.alphaFloor && !pl.onGround && pl.airTime > 2 && pl.ias > 60 * KT) { ctl.throttle = 1; input.throttle = 1; }
+    pl.step(STEP, ctl, env);
+    acc -= STEP; n++;
+    if (pl.crashed) break;
+  }
+  if (acc > STEP * 60) acc = 0;
+  handleEvents();
+  callout((pl.pos.y - height(pl.pos.x, pl.pos.z) - def.gear.h) / FT);
+  streamArea(); streamOSM(dt);
+}
+
 const DT = 1 / 200;
 let acc = 0, last = performance.now();
 const pin = { pitch: 0, roll: 0, yaw: 0 };
@@ -423,33 +456,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   input.update(dt);
-  if (pl && running && !paused && !pl.crashed) {
-    if (tacc > 2 && (!ap.on || pl.onGround || pl.agl < 900)) { tacc = 1; hud.show('Temps ×1', 1200, '#fff'); }
-    if (route) {
-      navInfo = route.update(pl, ap, ctl, dt);
-      if (navInfo.arrived && !arrivedShown) { arrivedShown = true; hud.show(`✈ Arrivé à ${route.dest.name} — bravo !`, 7000, '#7CFC9A'); }
-    } else navInfo = null;
-    const rolling = route && (route.phase === 'ROLL' || route.phase === 'DONE');
-    if (!rolling) { ctl.brake = input.brake; } else ctl.brake = Math.max(ctl.brake, input.brake);
-    if (!ap.athr && !rolling) ctl.throttle = input.throttle;
-    const STEP = tacc > 2 ? 1 / 100 : DT;
-    acc += dt * tacc; let n = 0;
-    while (acc >= STEP && n < 60) {
-      pin.pitch = input.pitch; pin.roll = input.roll; pin.yaw = rolling && navInfo && navInfo.yaw !== undefined && Math.abs(input.yaw) < 0.1 ? navInfo.yaw : input.yaw;
-      cOut.throttle = undefined; cOut.alphaFloor = false;
-      computeControls(pl, pin, ap, { rudder: S.aRudder, stab: S.aStab }, STEP, cOut);
-      ctl.de = cOut.de; ctl.da = cOut.da; ctl.dr = cOut.dr;
-      if (ap.athr && cOut.throttle !== undefined) { ctl.throttle = cOut.throttle; input.throttle = cOut.throttle; }
-      if (def.airbus && cOut.alphaFloor && !pl.onGround && pl.airTime > 2 && pl.ias > 60 * KT) { ctl.throttle = 1; input.throttle = 1; }
-      pl.step(STEP, ctl, env);
-      acc -= STEP; n++;
-      if (pl.crashed) break;
-    }
-    if (acc > STEP * 60) acc = 0;
-    handleEvents();
-    callout((pl.pos.y - height(pl.pos.x, pl.pos.z) - def.gear.h) / FT);
-    streamArea(); streamOSM(dt);
-  }
+  if (pl && running && !paused && !pl.crashed) physicsTick(dt);
   if (pl) {
     M.group.position.copy(pl.pos); M.group.quaternion.copy(pl.q);
     animateModel(M, pl, running && !paused ? dt : 0);
@@ -484,4 +491,4 @@ $('muteBtn').textContent = S.muted ? '🔇' : '🔊';
 buildMenu();
 requestAnimationFrame(frame);
 ensureArea(S.apt).catch(() => { });
-window.__sim = { get pl() { return pl; }, get route() { return route; }, get ap() { return ap; }, T, get M() { return M; }, scene, camera, THREE, input, startFlight, action, S, setView: (v) => { view = v; camInit = true; } };
+window.__sim = { surface, advance: async (sec, step = 0.05) => { const t0 = pl.t; while (pl.t - t0 < sec && !pl.crashed) { for (let i = 0; i < 40; i++) physicsTick(step); await new Promise(r => setTimeout(r, 0)); } return { t: pl.t, phase: route && route.phase, crashed: pl.crashed }; }, get pl() { return pl; }, get route() { return route; }, get ap() { return ap; }, T, get M() { return M; }, scene, camera, THREE, input, startFlight, action, S, setView: (v) => { view = v; camInit = true; } };

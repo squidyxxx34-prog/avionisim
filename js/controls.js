@@ -25,25 +25,31 @@ export function computeControls(pl, pin, ap, assists, dt, out) {
   if (ap.on && ((pl.onGround && pl.airTime === 0) || Math.abs(pin.pitch) > 0.35 || Math.abs(pin.roll) > 0.35)) ap.off();
 
   if (ap.on) {
-    const bankT = clamp(wrap(ap.hdg - e.hdg) * 1.2, -25, 25) * D2R;
+    const bankT = clamp(wrap(ap.hdg - e.hdg) * (ap.nav ? (d.mtow > 150000 ? 1.2 : 1.8) : 1.2), -25, 25) * D2R;
     const vsMax = d.airliner || d.engine.type === 'jet' ? 9 : 4;
     const vsT = ap.vsT != null ? ap.vsT : clamp((ap.alt - pl.pos.y) * (ap.gs ? 0.35 : 0.12), -vsMax, vsMax);
     // tenue de pente (flight path) : robuste quelle que soit l'incidence
     const gammaT = Math.asin(clamp(vsT / V, -0.5, 0.5));
-    const err = clamp(gammaT - gamma, -0.12, 0.12);
+    const err = clamp(gammaT - gamma, -0.12, 0.12) * 1;
     if (ap.pitchT != null) { // arrondi : tenue d'assiette
       const pe = clamp(ap.pitchT - e.pitch, -0.15, 0.15);
-      ap.iP = clamp(ap.iP + pe * 2 * dt, -1, 1);
-      de = clamp(ap.iP + pe * 4.5 - q * 1.8 - pl.trim, -1, 1);
+      const ka = ap.kpa || 4.5;
+      ap.iP = clamp(ap.iP + pe * ka * 0.5 * dt, -1, 1);
+      de = clamp(ap.iP + pe * ka - q * (1.2 + ka * 0.15) - pl.trim, -1, 1);
     } else {
-      ap.iP = clamp(ap.iP + err * 1.5 * dt, -1, 1);
-      de = clamp(ap.iP + err * 4 - q * 2 - pl.trim, -1, 1);
+      const kf = ap.flare ? ap.kf || 3 : 1;
+      ap.iP = clamp(ap.iP + err * 1.5 * kf * dt, -1, 1);
+      de = clamp(ap.iP + err * 4 * kf - q * 2 - pl.trim, -1, 1);
     }
     da = clamp((bankT - e.bank) * 2 - p * 0.8, -1, 1);
     if (ap.athr) {
-      const sErr = ap.spd - pl.ias / KT;
-      ap.thr = clamp(ap.thr + sErr * 0.004 * dt * 10, 0, 1);
-      out.throttle = ap.idle ? 0 : clamp(ap.thr + sErr * 0.03, 0, 1);
+      // auto-manette : PI + amortissement sur la tendance de vitesse (inertie des réacteurs)
+      const ias = pl.ias / KT, sErr = ap.spd - ias;
+      const acc = ap.lastIas !== undefined ? (ias - ap.lastIas) / dt : 0; ap.lastIas = ias;
+      ap.accF = (ap.accF || 0) + (acc - (ap.accF || 0)) * Math.min(1, dt * 1.5);
+      const jet = d.engine.type === 'jet';
+      ap.thr = clamp(ap.thr + sErr * (jet ? 0.006 : 0.012) * dt, 0, 1);
+      out.throttle = ap.idle ? 0 : clamp(ap.thr + sErr * (jet ? 0.012 : 0.025) - ap.accF * (jet ? 0.12 : 0.08), 0, 1);
       if (ap.idle) ap.thr = 0;
     }
   } else if (d.fbw && !pl.onGround && pl.airTime > 0.5) {

@@ -22,6 +22,7 @@
   <button data-act="mute" id="muteBtn" title="Son (M)">🔊</button>
   <button data-act="pfd" title="PFD (I)">PFD</button>
   <button data-act="chat" id="chatBtn" title="Chat (Entrée)">💬</button>
+  <button data-act="tacc" id="taccBtn" title="Accélérer le temps (X)">⏩</button>
 </div>
 
 <div id="touch" class="hidden">
@@ -48,6 +49,8 @@
     <div class="opts">
       <label>Aéroport<select id="apt"></select></label>
       <label>Piste<select id="rwy"></select></label>
+      <label class="wide">Destination (trajets possibles)<select id="dest"></select></label>
+      <p id="routeInfo" class="wide rinfo"></p>
       <label>Départ
         <select id="spawn">
           <option value="rwy">Aligné sur la piste</option>
@@ -75,9 +78,11 @@
       <button id="fly">✈ DÉCOLLER</button>
       <button id="resume" class="hidden">Reprendre</button>
     </div>
+    <p class="attrib">Relief : Mapzen Terrarium / AWS Open Data · Imagerie : <a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless 2020 © EOX IT Services</a> (données Copernicus modifiées, CC BY-NC-SA 4.0) · Aéroports : OurAirports · Bâtiments : © contributeurs OpenStreetMap</p>
     <details class="help">
       <summary>Commandes</summary>
-      <p><b>Clavier</b> : ↑↓ / W S tangage · ←→ / A D roulis · Q E palonnier · Shift/Ctrl ou +/− gaz (0-9 direct) · F / Y volets · G train · B / Espace freins · [ ] trim · N aérofreins · T reverse · H pilote auto · K parachute CAPS · C vue · P pause · I PFD · R recommencer · M son · Entrée chat.</p>
+      <p><b>Clavier</b> : ↑↓ / W S tangage · ←→ / A D roulis · Q E palonnier · Shift/Ctrl ou +/− gaz (0-9 direct) · F / Y volets · G train · B / Espace freins · [ ] trim · N aérofreins · T reverse · H pilote auto · K parachute CAPS · C vue · P pause · I PFD · R recommencer · M son · Entrée chat · ⏩ accélération du temps.</p>
+      <p><b>Trajets</b> : choisis une destination parmi les trajets possibles pour ton avion (autonomie et longueur de piste réelles). Le carburant est calculé pour la mission. En vol, active le pilote auto (H) : il suit la route (LNAV/VNAV), descend, capte l'ILS de la piste face au vent, sort volets et train, fait l'arrondi, freine et inverse. Accélère le temps jusqu'à ×16 en croisière.</p>
       <p><b>Multijoueur</b> : coche 🌐, choisis un pseudo. Tous les joueurs du même aéroport (et du même salon) se voient en direct, connexion P2P directe entre navigateurs, sans compte ni serveur.</p>
       <p><b>Mobile</b> : joystick à gauche (tirer = cabrer), gaz à droite, palonnier en bas. Glisser sur l'écran pour regarder autour (cockpit) ou tourner la caméra. Pincer pour zoomer. Manette de jeu supportée.</p>
       <p><b>Airbus</b> : commandes de vol électriques (loi normale) — le manche commande un taux, l'avion garde son attitude, protections d'incidence et d'inclinaison.</p>

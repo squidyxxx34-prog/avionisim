@@ -23,12 +23,20 @@ Simulateur de vol web **6 degrés de liberté**, jouable sur mobile et PC, sans 
 
 Masse, surface alaire, envergure, poussée/puissance, Vne/Vmo/Mmo, plafond, vitesses Vr/Vref et volets proviennent des données constructeur.
 
-## Vrais aéroports
-55 aéroports réels (données pistes OurAirports : coordonnées des seuils, cap vrai, longueur, largeur, élévation) — Paris CDG/Orly, Nice, Marseille, Lyon, Toulouse, Montpellier, **Courchevel** (piste en pente), Londres, Amsterdam, Francfort, Zurich, Genève, Innsbruck, Madère, Gibraltar, **Saint-Martin**, JFK, LAX, SFO, Haneda, Hong Kong, Dubaï, Sydney, **Paro**, Queenstown…
-- **Relief réel** chargé à la volée (tuiles d'élévation Terrarium / AWS Open Data) sur 64 km + anneau basse résolution sur 200 km, mer détectée automatiquement
-- **Taxiways, parkings, terminaux, hangars et tour réels** depuis OpenStreetMap (Overpass API) quand disponible, aéroport générique sinon
-- Pistes texturées avec vrais identifiants (08L/26R…), seuils, zones de toucher, PAPI 4 feux et rampes d'approche, ILS virtuel sur chaque seuil
-- Relief procédural de secours hors ligne
+## Monde réel continu
+- **Relief réel** (tuiles d'élévation Terrarium / AWS Open Data) et **imagerie satellite** (Sentinel-2 cloudless 2020, EOX) chargés par tuiles **autour de l'avion** : on peut voler n'importe où, la zone (64 km détaillés + 200 km basse résolution) se recharge en vol avec origine flottante
+- Imagerie haute résolution autour des aéroports proches, mer détectée, forêts placées sur les bois de l'imagerie
+- 55 **vrais aéroports** (OurAirports) — Paris CDG/Orly, Nice, Montpellier, **Courchevel** (piste en pente), Londres, Amsterdam, Zurich, Innsbruck, Madère, Gibraltar, **Saint-Martin**, JFK, Haneda, Hong Kong, **Paro**, Queenstown…
+- **Pistes toujours justes partout** : une surface unique par aéroport (plan ajusté sur le relief réel le long de toutes les pistes), pistes drapées exactement sur le sol → pistes qui se croisent (Orly, CDG…) cohérentes, alignées sur l'imagerie
+- Taxiways, parkings, terminaux, hangars réels depuis OpenStreetMap (chargés en approchant), textures asphalte / béton / façades
+- PAPI, rampes d'approche, ILS virtuel sur chaque seuil
+
+## Trajets entre aéroports
+- Menu **Destination** : liste des **trajets possibles** pour l'avion choisi (autonomie réelle, longueur de piste minimale), distance et durée estimée ; les trajets impossibles sont grisés
+- Carburant calculé pour la mission, niveau de croisière adapté à la distance, piste d'arrivée choisie face au vent
+- **Pilote auto NAV** : LNAV/VNAV (descente 3:1 avec altitude de sécurité relief), capture LOC/GS, sortie volets et train, **arrondi, réduction, freinage et reverse automatiques**
+- **Accélération du temps** ×2 à ×16 (⏩ / X) en croisière sous pilote auto
+- Bandeau de navigation (cap, distance, ETA, phase) et index magenta sur le PFD
 
 ## Modèles 3D
 Fuselage profilé avec **livrée texturée** (hublots, portes, pare-brise, titres, immatriculation), ailes à **profil NACA** avec cassure, winglets/sharklets, carénages de rails de volets, **nacelles avec soufflante animée** et cône d'éjection, hélices à pales vrillées, **trains articulés** (rentrée animée, bogies 4/6 roues, carénages de roues), feux de navigation / strobes / anticollision, gouvernes mobiles, parachute CAPS, matériaux PBR avec reflets du ciel et **ombres portées**.
@@ -59,6 +67,9 @@ Connexion **P2P WebRTC** directe entre navigateurs ([Trystero](https://github.co
 ## Commandes
 **Clavier** : ↑↓/W S tangage · ←→/A D roulis · Q E palonnier · Shift/Ctrl ou +/− gaz (0-9) · F/Y volets · G train · B/Espace freins · [ ] trim · N aérofreins · T reverse · H AP · K CAPS · C vue · P pause · R reset · M son  
 **Mobile** : joystick gauche, gaz à droite, palonnier en bas, boutons ; inclinaison optionnelle. **Manette** supportée.
+
+## Crédits données
+Relief : Mapzen Terrarium / AWS Open Data · Imagerie : Sentinel-2 cloudless 2020 © EOX IT Services GmbH (données Copernicus modifiées, CC BY-NC-SA 4.0) · Aéroports : OurAirports (domaine public) · Bâtiments : © contributeurs OpenStreetMap (ODbL)
 
 ## Lancer en local
 ```bash

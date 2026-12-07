@@ -5,14 +5,14 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const wrap = (a) => ((a + 540) % 360) - 180;
 
 export class Autopilot {
-  constructor() { this.on = false; this.athr = false; this.hdg = 0; this.alt = 0; this.spd = 0; this.iP = 0; }
+  constructor() { this.on = false; this.athr = false; this.hdg = 0; this.alt = 0; this.spd = 0; this.iP = 0; this.vsT = null; this.idle = false; this.gs = false; this.flare = false; this.pitchT = null; this.mode = 'HDG'; }
   engage(pl) {
     const e = pl.euler();
     this.on = true; this.athr = true;
     this.hdg = Math.round(e.hdg); this.alt = Math.round(pl.pos.y / FT / 100) * 100 * FT;
     this.spd = Math.round(pl.ias / KT); this.iP = pl.de + pl.trim; this.thr = pl.eng[0].n;
   }
-  off() { this.on = false; this.athr = false; }
+  off() { this.on = false; this.athr = false; this.vsT = null; this.idle = false; this.gs = false; this.flare = false; this.pitchT = null; this.mode = 'HDG'; }
 }
 
 // pin : {pitch, roll, yaw} pilote (-1..1, pitch>0 = cabrer) ; renvoie {de, da, dr}
@@ -27,16 +27,24 @@ export function computeControls(pl, pin, ap, assists, dt, out) {
   if (ap.on) {
     const bankT = clamp(wrap(ap.hdg - e.hdg) * 1.2, -25, 25) * D2R;
     const vsMax = d.airliner || d.engine.type === 'jet' ? 9 : 4;
-    const vsT = clamp((ap.alt - pl.pos.y) * 0.12, -vsMax, vsMax);
-    const pitchT = Math.asin(clamp(vsT / V, -0.5, 0.5)) + pl.alpha;
-    const err = clamp(pitchT - e.pitch, -0.2, 0.2);
-    ap.iP = clamp(ap.iP + err * 0.9 * dt, -1, 1);
-    de = clamp(ap.iP + err * 3 - q * 1.6 - pl.trim, -1, 1);
+    const vsT = ap.vsT != null ? ap.vsT : clamp((ap.alt - pl.pos.y) * (ap.gs ? 0.35 : 0.12), -vsMax, vsMax);
+    // tenue de pente (flight path) : robuste quelle que soit l'incidence
+    const gammaT = Math.asin(clamp(vsT / V, -0.5, 0.5));
+    const err = clamp(gammaT - gamma, -0.12, 0.12);
+    if (ap.pitchT != null) { // arrondi : tenue d'assiette
+      const pe = clamp(ap.pitchT - e.pitch, -0.15, 0.15);
+      ap.iP = clamp(ap.iP + pe * 2 * dt, -1, 1);
+      de = clamp(ap.iP + pe * 4.5 - q * 1.8 - pl.trim, -1, 1);
+    } else {
+      ap.iP = clamp(ap.iP + err * 1.5 * dt, -1, 1);
+      de = clamp(ap.iP + err * 4 - q * 2 - pl.trim, -1, 1);
+    }
     da = clamp((bankT - e.bank) * 2 - p * 0.8, -1, 1);
     if (ap.athr) {
       const sErr = ap.spd - pl.ias / KT;
       ap.thr = clamp(ap.thr + sErr * 0.004 * dt * 10, 0, 1);
-      out.throttle = clamp(ap.thr + sErr * 0.03, 0, 1);
+      out.throttle = ap.idle ? 0 : clamp(ap.thr + sErr * 0.03, 0, 1);
+      if (ap.idle) ap.thr = 0;
     }
   } else if (d.fbw && !pl.onGround && pl.airTime > 0.5) {
     // Normal law : commande en taux de roulis / facteur de charge, protections

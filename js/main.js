@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { AIRCRAFT } from './aircraft.js';
 import { Plane, KT, FT, G } from './physics.js';
 import { computeControls, Autopilot } from './controls.js';
-import { height, surface, ils, loadArea, T, threshold, FT as TFT } from './terrain.js';
+import { height, surface, ils, buildArea, commitArea, T, threshold, toLatLon, gcDist, ATTRIB, FT as TFT } from './terrain.js';
+import { Route, routesFrom, fmtTime, destPoint } from './nav.js';
 import { AIRPORTS_DB } from './airports.js';
 import { fetchOSM } from './osm.js';
 import { Multi } from './multiplayer.js';
@@ -18,7 +19,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
 // --- réglages persistants
-const DEF = { ac: 'c172', apt: 'LFMT', rwy: '0:0', spawn: 'rwy', windDir: 340, windKt: 6, turb: 1, quality: isTouch ? 0.6 : 1, aRudder: true, aStab: true, tilt: false, invert: false, muted: false, pfd: true, pname: '', mp: false, room: '' };
+const DEF = { ac: 'c172', apt: 'LFMT', rwy: '0:0', spawn: 'rwy', windDir: 340, windKt: 6, turb: 1, quality: isTouch ? 0.6 : 1, aRudder: true, aStab: true, tilt: false, invert: false, muted: false, pfd: true, pname: '', mp: false, room: '', dest: '' };
 let S = { ...DEF };
 try { S = { ...DEF, ...JSON.parse(localStorage.getItem('avionisim') || '{}') }; } catch { }
 if (!['rwy', 'final', 'cruise'].includes(S.spawn)) S.spawn = 'rwy';
@@ -58,7 +59,8 @@ const ctl = { de: 0, da: 0, dr: 0, throttle: 0, brake: 0, flaps: 0, gearDown: tr
 const cOut = {};
 const VIEWS = ['chase', 'cockpit', 'orbit', 'tower', 'flyby'];
 const VIEW_FR = { chase: 'Poursuite', cockpit: 'Cockpit', orbit: 'Orbite', tower: 'Tour', flyby: 'Passage' };
-let lastRA = 1e9, callouts = new Set();
+let lastRA = 1e9, callouts = new Set(), route = null, tacc = 1, arrivedShown = false, navInfo = null;
+const TACC = [1, 2, 4, 8, 16];
 
 const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.5, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.3, depthWrite: false }));
 scene.add(shadow);
@@ -101,7 +103,7 @@ function buildMenu() {
     b.onclick = () => { S.ac = a.id; save(); buildMenu(); };
     cards.appendChild(b);
   }
-  fillAirports();
+  fillAirports(); fillDest();
   $('spawn').value = S.spawn; $('windDir').value = S.windDir; $('windKt').value = S.windKt; $('turb').value = S.turb; $('quality').value = String(S.quality);
   $('pname').value = S.pname; $('mp').checked = S.mp; $('room').value = S.room;
   $('aRudder').checked = S.aRudder; $('aStab').checked = S.aStab; $('tilt').checked = S.tilt; $('invert').checked = S.invert;
@@ -116,7 +118,7 @@ function fillAirports() {
       for (const a of groups[cc]) { const o = document.createElement('option'); o.value = a.icao; o.textContent = `${a.icao} — ${a.name}`; og.appendChild(o); }
       sel.appendChild(og);
     }
-    sel.onchange = () => { S.apt = sel.value; S.rwy = '0:0'; fillRunways(); };
+    sel.onchange = () => { S.apt = sel.value; S.rwy = '0:0'; fillRunways(); fillDest(); };
   }
   sel.value = S.apt; if (!sel.value) { S.apt = AIRPORTS_DB[0].icao; sel.value = S.apt; }
   fillRunways();
@@ -129,7 +131,29 @@ function fillRunways() {
   });
   sel.value = S.rwy; if (!sel.value) { S.rwy = '0:0'; sel.value = S.rwy; }
 }
+function fillDest() {
+  const sel = $('dest'), d = AIRCRAFT.find(a => a.id === S.ac) || AIRCRAFT[0];
+  sel.innerHTML = '<option value="">— Vol local (pas de destination) —</option>';
+  const list = routesFrom(S.apt, d), ok = document.createElement('optgroup'), ko = document.createElement('optgroup');
+  ok.label = `✔ Trajets possibles en ${d.name.split(' ').slice(-2).join(' ')}`; ko.label = '✗ Impossibles (autonomie / piste trop courte)';
+  for (const r of list) {
+    const o = document.createElement('option'); o.value = r.a.icao;
+    o.textContent = `${r.a.icao} — ${r.a.name} · ${Math.round(r.nm)} NM · ${fmtTime(r.time)}${r.ok ? '' : ' (' + r.why + ')'}`;
+    if (!r.ok) o.disabled = true;
+    (r.ok ? ok : ko).appendChild(o);
+  }
+  sel.appendChild(ok); sel.appendChild(ko);
+  sel.value = S.dest; if (sel.value !== S.dest || (sel.selectedOptions[0] && sel.selectedOptions[0].disabled)) { S.dest = ''; sel.value = ''; }
+  sel.onchange = () => { S.dest = sel.value; routeInfo(); };
+  routeInfo();
+}
+function routeInfo() {
+  const el = $('routeInfo'); if (!S.dest) { el.textContent = 'Vol local autour de l\'aéroport de départ.'; return; }
+  const d = AIRCRAFT.find(a => a.id === S.ac), r = new Route(S.apt, S.dest, d, S.windDir);
+  el.textContent = `${S.apt} → ${S.dest} · ${Math.round(r.totalNm)} NM · croisière FL${String(r.cruiseFt / 100).padStart(3, '0')} · arrivée piste ${r.land.id} · carburant ${Math.round(r.fuelPlan()).toLocaleString('fr')} kg · AP + NAV = vol et atterrissage automatiques`;
+}
 function readMenu() {
+  S.dest = $('dest').value;
   S.apt = $('apt').value; S.rwy = $('rwy').value;
   S.spawn = $('spawn').value; S.windDir = +$('windDir').value || 0; S.windKt = clamp(+$('windKt').value || 0, 0, 60); S.turb = +$('turb').value;
   const q = +$('quality').value; if (q !== S.quality) { S.quality = q; save(); location.reload(); return false; }
@@ -150,25 +174,57 @@ function closeMenu() {
   if (isTouch) { try { document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape').catch(() => { })).catch(() => { }); } catch { } }
 }
 
-let loadingArea = null, osmToken = 0;
-async function ensureArea(icao) {
-  if (loadingArea) { await loadingArea.catch(() => { }); }
-  if (T.ready && T.main && T.main.icao === icao) return;
-  loadingArea = loadAreaUI(icao);
-  try { await loadingArea; } finally { loadingArea = null; }
+// --- monde continu : zones rechargées autour de l'avion (origine flottante)
+let areaJob = null, areaIcao = null;
+const osmCache = new Map();
+function applyCachedOSM() { for (const ap of T.airports) { const d = osmCache.get(ap.icao); if (d && d !== 'pending') world.applyOSM(ap, d); } }
+function onCommit(off) {
+  world.rebuild(); applyCachedOSM();
+  if (off[0] || off[1]) {
+    if (pl) { pl.pos.x += off[0]; pl.pos.z += off[1]; }
+    camera.position.x += off[0]; camera.position.z += off[1];
+    if (flyby) { flyby.x += off[0]; flyby.z += off[1]; }
+    world.shift(off[0], off[1]); multi.shift(off[0], off[1]);
+  }
 }
-async function loadAreaUI(icao) {
+async function loadAreaUI(lat, lon, icao) {
   $('loading').classList.remove('hidden');
   try {
-    await loadArea(icao, (msg) => { $('loadMsg').textContent = msg; });
+    const A = await buildArea(lat, lon, { quality: S.quality, onStatus: (m) => { $('loadMsg').textContent = m; } });
     $('loadMsg').textContent = 'Construction de l\'aéroport…';
     await new Promise(r => setTimeout(r, 20));
-    world.rebuild();
-    const tok = ++osmToken, ap = T.main;
-    fetchOSM(ap).then(d => { if (tok !== osmToken) return; const n = world.applyOSM(ap, d); if (n > 5) hud.show(`${ap.icao} : ${n} éléments réels (taxiways, terminaux)`, 3500, '#5fd0ff'); });
-    // les autres aéroports de la zone : génériques
+    onCommit(commitArea(A)); areaIcao = icao; T.main = A.nearest;
   } finally { $('loading').classList.add('hidden'); }
   if (!T.real) hud.show('Relief réel indisponible (hors ligne) — terrain procédural', 4000, '#ffb020');
+  else if (!T.tex || !T.tex.inner) hud.show('Imagerie satellite indisponible — couleurs procédurales', 3500, '#ffb020');
+}
+async function ensureArea(icao) {
+  while (areaJob) await areaJob.catch(() => { });
+  if (T.ready && areaIcao === icao) return;
+  const a = AIRPORTS_DB.find(x => x.icao === icao);
+  areaJob = loadAreaUI(a.lat, a.lon, icao);
+  try { await areaJob; } finally { areaJob = null; }
+}
+// recentrage en vol, en arrière-plan
+function streamArea() {
+  if (areaJob || !pl || !T.ready) return;
+  if (Math.hypot(pl.pos.x, pl.pos.z) < 14000) return;
+  const [la, lo] = toLatLon(pl.pos.x, pl.pos.z), high = pl.agl > 4000;
+  areaJob = buildArea(la, lo, { quality: high ? Math.min(S.quality, 0.6) : S.quality, patches: !high }).then(A => {
+    const off = commitArea(A); T.main = A.nearest; areaIcao = null; onCommit(off);
+  }).catch(() => { }).finally(() => { areaJob = null; });
+}
+// bâtiments / taxiways réels des aéroports proches (une seule requête par aéroport)
+let osmTimer = 0;
+function streamOSM(dt) {
+  osmTimer -= dt; if (osmTimer > 0 || !pl) return; osmTimer = 2;
+  if (pl.agl > 3500) return;
+  for (const ap of T.airports) {
+    if (osmCache.has(ap.icao) || !ap._s) continue;
+    if (Math.hypot(pl.pos.x - ap._s.cx, pl.pos.z - ap._s.cz) > 16000) continue;
+    osmCache.set(ap.icao, 'pending');
+    fetchOSM(ap).then(d => { osmCache.set(ap.icao, d); if (d && T.airports.includes(ap)) { const n = world.applyOSM(ap, d); if (n > 5) hud.show(`${ap.icao} : ${n} éléments réels chargés`, 3000, '#5fd0ff'); } });
+  }
 }
 
 async function startFlight() {
@@ -176,19 +232,21 @@ async function startFlight() {
   await ensureArea(S.apt);
   if (M) scene.remove(M.group);
   pl = new Plane(def); M = buildModel(def); scene.add(M.group);
+  route = S.dest ? new Route(S.apt, S.dest, def, S.windDir) : null; tacc = 1; arrivedShown = false;
+  if (route) { pl.fuel = route.fuelPlan(); pl.updateInertia(); }
   ap.off(); env.turb = S.turb;
   Object.assign(ctl, { flaps: 0, gearDown: true, spoiler: 0, rev: false, chute: false, brake: 0 });
   shadow.scale.set(def.b, 1, def.L);
   $('capsBtn').style.display = def.caps ? '' : 'none';
   const [ri, re] = S.rwy.split(':').map(Number);
-  const rws = T.runways.filter(r => r.ap === T.main), rw = rws[ri] || rws[0], th = threshold(rw, re || 0);
+  const depAp = AIRPORTS_DB.find(a => a.icao === S.apt), rws = T.runways.filter(r => r.ap === depAp), rw = rws[ri] || rws[0], th = threshold(rw, re || 0);
   input.throttle = 0;
   if (S.spawn === 'rwy') {
     const d0 = 25 + def.L / 2 + (S.mp ? Math.random() * 250 : 0), px = th.x + th.dir[0] * d0, pz = th.z + th.dir[1] * d0;
     const g = def.gear, pitch = g.type === 'tail' ? Math.atan((g.h + g.th) / (g.tz - g.mz)) : 0;
-    const gy = height(px, pz);
-    pl.pos.set(px, gy + (g.type === 'tail' ? g.h * Math.cos(pitch) + g.mz * Math.sin(pitch) : g.h) + 0.05, pz);
-    pl.q.setFromEuler(new THREE.Euler(pitch, -th.hdg * D2R, 0, 'YXZ'));
+    const gy = height(px, pz), slope = Math.atan((height(px + th.dir[0] * 15, pz + th.dir[1] * 15) - height(px - th.dir[0] * 15, pz - th.dir[1] * 15)) / 30);
+    pl.pos.set(px, gy + (g.type === 'tail' ? g.h * Math.cos(pitch) + g.mz * Math.sin(pitch) : g.h) / Math.cos(slope) + 0.05, pz);
+    pl.q.setFromEuler(new THREE.Euler(pitch + slope, -th.hdg * D2R, 0, 'YXZ'));
     pl.eng.forEach(e => e.n = 0.05);
     ctl.flaps = def.airliner ? 1 : 0; pl.flapPos = ctl.flaps;
   } else if (S.spawn === 'final') {
@@ -197,15 +255,17 @@ async function startFlight() {
     input.throttle = pl.setTrimmedFlight(new THREE.Vector3(th.x - th.dir[0] * dist, Math.max(h, height(th.x - th.dir[0] * dist, th.z - th.dir[1] * dist) + 150), th.z - th.dir[1] * dist), th.hdg, def.vref + 5, -3);
   } else {
     pl.gearPos = def.gear.retract ? 0 : 1; ctl.gearDown = !def.gear.retract;
-    const alt = Math.max(def.cruise[0] * FT, th.e + 1500);
-    input.throttle = pl.setTrimmedFlight(new THREE.Vector3(th.x - th.dir[0] * 15000, alt, th.z - th.dir[1] * 15000), th.hdg, def.cruise[1]);
-    if (def.airliner) ap.engage(pl);
+    const alt = Math.max((route ? route.cruiseFt : def.cruise[0]) * FT, th.e + 1500);
+    let hdg = th.hdg, px = th.x - th.dir[0] * 15000, pz = th.z - th.dir[1] * 15000;
+    if (route) { hdg = Math.round(route.update(pl, null, ctl, 0).brgDest); px = Math.sin(hdg * D2R) * 12000; pz = -Math.cos(hdg * D2R) * 12000; }
+    input.throttle = pl.setTrimmedFlight(new THREE.Vector3(px, alt, pz), hdg, def.cruise[1]);
+    if (def.airliner || route) { ap.engage(pl); ap.nav = !!route; }
   }
   ctl.throttle = input.throttle;
-  if (S.mp) { const rid = `${T.main.icao}-${S.room || 'public'}`; if (multi.room !== rid || !multi.active) multi.join(rid, S.pname || 'Pilote', mpLocal); else multi.name = S.pname || 'Pilote'; }
+  if (S.mp) { const rid = `world-${S.room || 'public'}`; if (multi.room !== rid || !multi.active) multi.join(rid, S.pname || 'Pilote', mpLocal); else multi.name = S.pname || 'Pilote'; }
   else if (multi.active) { multi.leave(); multi.room = null; }
   callouts.clear(); lastRA = 1e9; camInit = true; flyby = null;
-  hud.show(`${def.name} — ${T.main.icao} ${th.id} · ` + (S.spawn === 'rwy' ? 'Vr ' + def.vr + ' kt' : S.spawn === 'final' ? 'finale 5 NM, Vref ' + def.vref + ' kt' : 'croisière FL' + Math.round(def.cruise[0] / 100)), 5000, '#ffffff');
+  hud.show(`${def.name} — ${S.apt} ${th.id}${route ? ' → ' + route.dest.icao + ' (' + Math.round(route.totalNm) + ' NM)' : ''} · ` + (S.spawn === 'rwy' ? 'Vr ' + def.vr + ' kt' : S.spawn === 'final' ? 'finale 5 NM, Vref ' + def.vref + ' kt' : 'croisière FL' + Math.round(def.cruise[0] / 100)), 5000, '#ffffff');
   closeMenu();
 }
 
@@ -226,7 +286,7 @@ function action(a) {
     case 'pause': paused = !paused; break;
     case 'ap':
       if (ap.on) { ap.off(); hud.show('AP OFF', 1500, '#ffb020'); }
-      else if (!pl.onGround && pl.agl > 100) { ap.engage(pl); hud.show('AP ON — HDG ' + ap.hdg + ' ALT ' + Math.round(ap.alt / FT) + ' SPD ' + ap.spd, 2500, '#5fd0ff'); }
+      else if (!pl.onGround && pl.agl > 100) { ap.engage(pl); ap.nav = !!route && route.phase !== 'DONE'; hud.show(ap.nav ? `AP NAV → ${route.dest.icao} piste ${route.land.id} (atterrissage auto)` : 'AP ON — HDG ' + ap.hdg + ' ALT ' + Math.round(ap.alt / FT) + ' SPD ' + ap.spd, 2500, '#5fd0ff'); }
       else hud.show('AP : au-dessus de 330 ft', 1500, '#ffb020');
       break;
     case 'spoiler': ctl.spoiler = ctl.spoiler ? 0 : 1; break;
@@ -236,6 +296,11 @@ function action(a) {
     case 'trimDn': pl.trim = clamp(pl.trim - 0.03, -0.6, 0.6); break;
     case 'reset': startFlight(); break;
     case 'pfd': S.pfd = !S.pfd; save(); break;
+    case 'tacc': {
+      const nxt = TACC[(TACC.indexOf(tacc) + 1) % TACC.length];
+      if (nxt > 2 && !(ap.on && !pl.onGround && pl.agl > 900)) { tacc = 1; hud.show('Accélération ×4+ : pilote auto en vol, au-dessus de 3 000 ft', 2200, '#ffb020'); break; }
+      tacc = nxt; hud.show('Temps ×' + tacc, 1000, '#fff'); break;
+    }
     case 'chat': {
       if (!multi.active) { hud.show('Active le multijoueur dans le menu', 2000, '#ffb020'); break; }
       input.keys.clear(); const t = prompt('Message aux autres pilotes :'); if (t && t.trim()) multi.chat(t.trim()); break;
@@ -316,16 +381,16 @@ function hudState() {
   const tti = vs < -300 ? (ra / -vs) * 60 : 99;
   const iasK = pl.ias / KT;
   const vneDisp = def.mmo ? Math.min(def.vne, iasK * def.mmo / Math.max(pl.mach, 0.01)) : def.vne;
-  const il = ils(pl.pos.x, pl.pos.y, pl.pos.z, e.hdg);
+  const il = route && navInfo && navInfo.distNm < 20 ? ils(pl.pos.x, pl.pos.y, pl.pos.z, e.hdg, { icao: route.dest.icao, id: route.land.id }) || ils(pl.pos.x, pl.pos.y, pl.pos.z, e.hdg) : ils(pl.pos.x, pl.pos.y, pl.pos.z, e.hdg);
   return {
     ias: iasK, alt: pl.pos.y / FT, vs, hdg: e.hdg, gs, mach: pl.mach, g: pl.nz, nmax: def.nmax,
-    pitch: e.pitch / D2R, bank: e.bank / D2R, fpa, drift, alpha: pl.alpha / D2R, radAlt: Math.max(0, ra),
+    pitch: e.pitch / D2R, bank: e.bank / D2R, fpa, drift, alpha: pl.tas > 10 ? pl.alpha / D2R : 0, radAlt: Math.max(0, ra),
     vne: vneDisp, vs1: def.vs + (def.flaps.length > 1 ? -pl.flapPos / (def.flaps.length - 1) * def.vs * 0.15 : 0),
     engLbl, engVal: engDisp.join(' '), engN: n, engDisp, ff: pl.fuelFlow || 0, throttle: ctl.throttle, rev: pl.rev,
     flaps: def.flaps[Math.round(pl.flapPos)].lbl, gear: def.gear.retract ? (pl.gearPos > 0.99 ? 'DN' : pl.gearPos < 0.01 ? 'UP' : 'TRANSIT') : 'FIXE',
     gearCol: pl.gearPos > 0.99 ? '#3cff6a' : pl.gearPos < 0.01 ? null : '#ff3030',
     fuel: pl.fuel, fuelMax: def.fuelMax, trim: pl.trim + (def.fbw ? pl.fbwI : 0), brake: ctl.brake > 0, spoiler: pl.spoiler,
-    ap: ap.on ? `AP HDG ${String(ap.hdg).padStart(3, '0')} ALT ${Math.round(ap.alt / FT)} SPD ${ap.spd}` : null,
+    ap: ap.on ? (ap.nav && navInfo ? `AP ${navInfo.phase === 'CRZ' ? 'LNAV/VNAV' : navInfo.phase === 'APP' ? 'LOC' : navInfo.phase === 'FIN' ? 'LOC/GS' : navInfo.phase} ${String(ap.hdg).padStart(3, '0')} ${Math.round(ap.alt / FT)} ${ap.spd}kt` : `AP HDG ${String(ap.hdg).padStart(3, '0')} ALT ${Math.round(ap.alt / FT)} SPD ${ap.spd}`) : null,
     law: def.fbw ? (pl.onGround ? 'GROUND' : 'NORMAL LAW') : 'DIRECT',
     stall: airborne ? pl.stall : 0, stallWarn: airborne && pl.alpha > (pl.aStall || 0.25) - 2 * D2R,
     pullUp: airborne && tti < 12 && ra < 2000 && !(landingCfg && vs > -1600), sink: airborne && vs < -2200 && ra < 2500,
@@ -333,7 +398,7 @@ function hudState() {
     gearWarn: def.gear.retract && pl.gearPos < 1 && airborne && ra < 700 && vs < 0 && ctl.throttle < 0.35,
     mp: multi.active ? { n: multi.count, list: multi.listText(pl.pos), room: multi.room } : null, chat: chatLog.filter(c => performance.now() - c.t < 15000).map(c => c.txt),
     chute: pl.chute, crashed: pl.crashed, paused, view, showPfd: S.pfd, ils: il && il.dist < 25000 ? il : null,
-    wind: String(S.windDir).padStart(3, '0') + '/' + S.windKt,
+    wind: String(S.windDir).padStart(3, '0') + '/' + S.windKt, nav: navInfo, tacc, attrib: ATTRIB,
   };
 }
 
@@ -359,22 +424,31 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   input.update(dt);
   if (pl && running && !paused && !pl.crashed) {
-    ctl.brake = input.brake; ctl.throttle = input.throttle;
-    acc += dt; let n = 0;
-    while (acc >= DT && n < 15) {
-      pin.pitch = input.pitch; pin.roll = input.roll; pin.yaw = input.yaw;
+    if (tacc > 2 && (!ap.on || pl.onGround || pl.agl < 900)) { tacc = 1; hud.show('Temps ×1', 1200, '#fff'); }
+    if (route) {
+      navInfo = route.update(pl, ap, ctl, dt);
+      if (navInfo.arrived && !arrivedShown) { arrivedShown = true; hud.show(`✈ Arrivé à ${route.dest.name} — bravo !`, 7000, '#7CFC9A'); }
+    } else navInfo = null;
+    const rolling = route && (route.phase === 'ROLL' || route.phase === 'DONE');
+    if (!rolling) { ctl.brake = input.brake; } else ctl.brake = Math.max(ctl.brake, input.brake);
+    if (!ap.athr && !rolling) ctl.throttle = input.throttle;
+    const STEP = tacc > 2 ? 1 / 100 : DT;
+    acc += dt * tacc; let n = 0;
+    while (acc >= STEP && n < 60) {
+      pin.pitch = input.pitch; pin.roll = input.roll; pin.yaw = rolling && navInfo && navInfo.yaw !== undefined && Math.abs(input.yaw) < 0.1 ? navInfo.yaw : input.yaw;
       cOut.throttle = undefined; cOut.alphaFloor = false;
-      computeControls(pl, pin, ap, { rudder: S.aRudder, stab: S.aStab }, DT, cOut);
+      computeControls(pl, pin, ap, { rudder: S.aRudder, stab: S.aStab }, STEP, cOut);
       ctl.de = cOut.de; ctl.da = cOut.da; ctl.dr = cOut.dr;
       if (ap.athr && cOut.throttle !== undefined) { ctl.throttle = cOut.throttle; input.throttle = cOut.throttle; }
       if (def.airbus && cOut.alphaFloor && !pl.onGround && pl.airTime > 2 && pl.ias > 60 * KT) { ctl.throttle = 1; input.throttle = 1; }
-      pl.step(DT, ctl, env);
-      acc -= DT; n++;
+      pl.step(STEP, ctl, env);
+      acc -= STEP; n++;
       if (pl.crashed) break;
     }
-    if (acc > DT * 15) acc = 0;
+    if (acc > STEP * 60) acc = 0;
     handleEvents();
     callout((pl.pos.y - height(pl.pos.x, pl.pos.z) - def.gear.h) / FT);
+    streamArea(); streamOSM(dt);
   }
   if (pl) {
     M.group.position.copy(pl.pos); M.group.quaternion.copy(pl.q);
@@ -390,14 +464,14 @@ function frame(now) {
       sun.castShadow = agl < 600;
     }
     updateCamera(dt);
-    if (multi.active) { multi.send(pl, now, T.main && T.main.icao); multi.update(dt, camera, pl.pos); }
+    if (multi.active) { multi.send(pl, now); multi.update(dt, camera, pl.pos); }
     const hs = hudState();
     hud.draw(running || pl.crashed ? hs : null);
     sound.update({ type: def.engine.type, n: pl.eng[0].n, tas: pl.tas, stall: hs.stallWarn || hs.stall > 0.05, overspeed: hs.ias > hs.vne, crashed: pl.crashed, inside: view === 'cockpit', ground: pl.onGround }, dt);
     if (!running) sound.update({ type: def.engine.type, n: 0, tas: 0, crashed: true }, dt);
   } else {
     // écran d'accueil : survol lent de l'aéroport
-    const t = now / 1000 * 0.03, el = T.main ? T.main.elev * TFT : 0;
+    const t = now / 1000 * 0.03, el = T.ready ? height(0, 0) : 0;
     camera.position.set(Math.sin(t) * 3200, el + 520, Math.cos(t) * 3200);
     camera.lookAt(0, el, 0); camera.updateProjectionMatrix();
     hud.draw(null);
@@ -410,4 +484,4 @@ $('muteBtn').textContent = S.muted ? '🔇' : '🔊';
 buildMenu();
 requestAnimationFrame(frame);
 ensureArea(S.apt).catch(() => { });
-window.__sim = { get pl() { return pl; }, get M() { return M; }, scene, camera, THREE, input, startFlight, action, S, setView: (v) => { view = v; camInit = true; } };
+window.__sim = { get pl() { return pl; }, get route() { return route; }, get ap() { return ap; }, T, get M() { return M; }, scene, camera, THREE, input, startFlight, action, S, setView: (v) => { view = v; camInit = true; } };

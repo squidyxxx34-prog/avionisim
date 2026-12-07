@@ -2,6 +2,7 @@
 // Chaque joueur envoie son état ~8 fois/s ; les autres avions sont extrapolés et lissés.
 import * as THREE from 'three';
 import { buildModel, animateModel } from './models.js';
+import { toLocal, toLatLon } from './terrain.js';
 
 const APP_ID = 'avionisim.squidyxxx34-prog.github.io/v1';
 const SEND_HZ = 8;
@@ -80,6 +81,8 @@ export class Multi {
 
   receive(id, d) {
     if (!d || !Array.isArray(d.p) || d.r !== this.room) return;
+    const [lx, lz] = toLocal(d.p[0], d.p[1]); const lp = [lx, d.p[2], lz];
+    if (Math.hypot(lx, lz) > 300000) return;
     let p = this.peers.get(id);
     const def = this.list.find(a => a.id === d.ac) || this.list[0];
     if (!p || p.def.id !== def.id) {
@@ -87,23 +90,24 @@ export class Multi {
       const M = buildModel(def), label = labelSprite();
       this.scene.add(M.group); this.scene.add(label);
       const fresh = !p;
-      p = { id, def, M, label, pos: new THREE.Vector3(...d.p), q: new THREE.Quaternion(...d.q), tp: new THREE.Vector3(), tq: new THREE.Quaternion(), v: new THREE.Vector3(), rt: 0, name: '', lab: 0, s: null };
+      p = { id, def, M, label, pos: new THREE.Vector3(...lp), q: new THREE.Quaternion(...d.q), tp: new THREE.Vector3(), tq: new THREE.Quaternion(), v: new THREE.Vector3(), rt: 0, name: '', lab: 0, s: null };
       p.fake = { def, da: 0, de: 0, dr: 0, trim: 0, flapPos: 0, gearPos: 1, eng: [{ n: 0 }], tas: 0, chute: 0, chuteInfl: 0, t: 0 };
       this.peers.set(id, p);
       if (fresh) this.onEvent({ type: 'joinedPeer', name: d.n || 'Pilote' });
     }
     p.name = String(d.n || 'Pilote').slice(0, 16);
-    p.tp.fromArray(d.p); p.tq.fromArray(d.q); p.v.fromArray(d.v); p.rt = performance.now(); p.s = d;
+    p.ll = d.p; p.tp.fromArray(lp); p.tq.fromArray(d.q); p.v.fromArray(d.v); p.rt = performance.now(); p.s = d;
   }
 
   // envoi de l'état local (limité à SEND_HZ)
-  send(pl, now, icao) {
+  shift(dx, dz) { for (const p of this.peers.values()) { p.pos.x += dx; p.pos.z += dz; if (p.ll) { const [x, z] = toLocal(p.ll[0], p.ll[1]); p.tp.x = x; p.tp.z = z; } } }
+  send(pl, now) {
     if (!this.tr || !pl) return;
     if (now - this.lastSend < 1000 / SEND_HZ) return;
     this.lastSend = now;
     const r3 = (v) => [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)];
     this.tr.send('st', {
-      r: this.room, ac: pl.def.id, n: this.name, p: r3(pl.pos), v: r3(pl.vel),
+      r: this.room, ac: pl.def.id, n: this.name, p: (() => { const [la, lo] = toLatLon(pl.pos.x, pl.pos.z); return [+la.toFixed(6), +lo.toFixed(6), +pl.pos.y.toFixed(1)]; })(), v: r3(pl.vel),
       q: [+pl.q.x.toFixed(4), +pl.q.y.toFixed(4), +pl.q.z.toFixed(4), +pl.q.w.toFixed(4)],
       g: +pl.gearPos.toFixed(2), f: +pl.flapPos.toFixed(2), e: +pl.eng[0].n.toFixed(2), de: +(pl.de + pl.trim).toFixed(2), da: +pl.da.toFixed(2), dr: +pl.dr.toFixed(2),
       c: pl.chute ? 1 : 0, x: pl.crashed ? 1 : 0, ias: Math.round(pl.ias / 0.514444), alt: Math.round(pl.pos.y / 0.3048),

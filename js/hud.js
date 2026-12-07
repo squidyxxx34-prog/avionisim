@@ -30,7 +30,7 @@ export class HUD {
     let x = 8, y = 8, bh = mobile ? 30 : 36;
     for (const [k, v, col] of items) {
       const tw = Math.max(g.measureText(v).width, g.measureText(k).width) + 12;
-      if (x + tw > W - 8) { x = 8; y += bh + 4; }
+      if (x + tw > W - (W > 600 ? 330 : 8)) { x = 8; y += bh + 4; }
       g.fillStyle = 'rgba(8,12,20,0.55)'; rr(g, x, y, tw, bh, 6); g.fill();
       g.fillStyle = '#8fa3bf'; g.font = `600 ${mobile ? 8 : 9}px system-ui`; g.fillText(k, x + 6, y + bh * 0.3);
       g.fillStyle = col || '#ffffff'; g.font = `700 ${mobile ? 11 : 13}px ui-monospace, monospace`; g.fillText(v, x + 6, y + bh * 0.68);
@@ -65,6 +65,14 @@ export class HUD {
       g.fillStyle = this.toast.color; g.fillText(this.toast.msg, W / 2, H * 0.3);
     }
     g.textAlign = 'left';
+    // navigation (route active)
+    if (s.nav) {
+      const n = s.nav, ph = { CRZ: 'CROISIÈRE', APP: 'APPROCHE', FIN: 'FINALE', FLARE: 'ARRONDI', ROLL: 'ROULAGE', DONE: 'ARRIVÉ', NAV: 'NAV' }[n.phase] || n.phase;
+      const txt = `→ ${n.dest} ${n.rwy} · ${n.distNm < 10 ? n.distNm.toFixed(1) : Math.round(n.distNm)} NM · CAP ${String(Math.round(n.brg)).padStart(3, '0')}° · ETA ${Math.floor(n.eta)}:${String(Math.round((n.eta % 1) * 60)).padStart(2, '0')} · ${ph}${s.tacc > 1 ? ' · ⏩×' + s.tacc : ''}`;
+      g.font = `700 ${mobile ? 11 : 13}px system-ui`; const tw = g.measureText(txt).width + 18, ny = y + bh + 6;
+      g.fillStyle = 'rgba(40,10,60,0.6)'; rr(g, W / 2 - tw / 2, ny, tw, mobile ? 20 : 24, 7); g.fill();
+      g.fillStyle = '#ff7cff'; g.textAlign = 'center'; g.fillText(txt, W / 2, ny + (mobile ? 10 : 12)); g.textAlign = 'left';
+    } else if (s.tacc > 1) { g.font = '800 14px system-ui'; g.fillStyle = '#ffffff'; g.textAlign = 'center'; g.fillText('⏩ ×' + s.tacc, W / 2, y + bh + 16); g.textAlign = 'left'; }
     // multijoueur : liste des pilotes + chat
     if (s.mp) {
       g.font = `700 ${mobile ? 10 : 12}px system-ui`;
@@ -175,6 +183,7 @@ export class HUD {
     }
     g.restore();
     g.fillStyle = '#ffd400'; g.beginPath(); g.moveTo(cx, hy + 2); g.lineTo(cx - 5, hy - 5); g.lineTo(cx + 5, hy - 5); g.fill();
+    if (s.nav) { const db = ((s.nav.brg - s.hdg + 540) % 360) - 180, bx = cx + Math.max(-1, Math.min(1, db / 30)) * hw / 2; g.fillStyle = '#ff5cff'; g.fillRect(bx - 4, hy + 1, 8, 5); }
     // modes
     g.font = `700 ${Math.max(7, w * 0.032)}px system-ui`; g.textAlign = 'left'; g.fillStyle = s.ap ? '#5fd0ff' : '#777';
     g.fillText(s.ap ? 'AP' : (s.law || 'MANUEL'), x + w * 0.16 + 6, y + 9);

@@ -12,7 +12,7 @@ export class Input {
   }
 
   setupKeys() {
-    const map = { KeyF: 'flapsDn', KeyY: 'flapsUp', KeyG: 'gear', KeyC: 'view', KeyP: 'pause', KeyH: 'ap', KeyN: 'spoiler', KeyT: 'rev', KeyK: 'caps', Escape: 'menu', BracketLeft: 'trimDn', BracketRight: 'trimUp', KeyM: 'mute', KeyR: 'reset', KeyI: 'pfd', Enter: 'chat' };
+    const map = { KeyF: 'flapsDn', KeyY: 'flapsUp', KeyG: 'gear', KeyC: 'view', KeyP: 'pause', KeyH: 'ap', KeyN: 'spoiler', KeyT: 'rev', KeyK: 'caps', Escape: 'menu', BracketLeft: 'trimDn', BracketRight: 'trimUp', KeyM: 'mute', KeyR: 'reset', KeyI: 'pfd', Enter: 'chat', KeyX: 'tacc' };
     addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
       if (!e.repeat && map[e.code]) { this.onAction(map[e.code]); }
@@ -98,7 +98,7 @@ export class Input {
     if (k.has('ArrowLeft') || k.has('KeyA')) tr -= 1;
     if (k.has('ArrowRight') || k.has('KeyD')) tr += 1;
     if (k.has('KeyQ') || k.has('KeyZ')) ty -= 1;
-    if (k.has('KeyE') || k.has('KeyX')) ty += 1;
+    if (k.has('KeyE')) ty += 1;
     if (k.has('ShiftLeft') || k.has('ShiftRight') || k.has('Equal') || k.has('NumpadAdd') || k.has('PageUp')) this.throttle = clamp(this.throttle + dt * 0.5, 0, 1);
     if (k.has('ControlLeft') || k.has('ControlRight') || k.has('Minus') || k.has('NumpadSubtract') || k.has('PageDown')) this.throttle = clamp(this.throttle - dt * 0.5, 0, 1);
     this.brake = (k.has('KeyB') || k.has('Space') || this.brakeHold) ? 1 : 0;

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>AVIONISIM — simulateur de vol</title>
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.json">
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="hud"></canvas>
+
+<div id="topbar" class="hidden">
+  <button data-act="menu" title="Menu (Échap)">☰</button>
+  <button data-act="view" title="Vue (C)">👁</button>
+  <button data-act="pause" title="Pause (P)">⏸</button>
+  <button data-act="mute" id="muteBtn" title="Son (M)">🔊</button>
+  <button data-act="pfd" title="PFD (I)">PFD</button>
+</div>
+
+<div id="touch" class="hidden">
+  <div id="joy"><div id="knob"></div></div>
+  <div id="rud"><span>PALONNIER</span><div id="rudKnob"></div></div>
+  <div id="btns">
+    <button data-act="flapsUp">VOL−</button><button data-act="flapsDn">VOL+</button>
+    <button data-act="gear">TRAIN</button><button data-act="brake">FREIN</button>
+    <button data-act="trimDn">TRIM▼</button><button data-act="trimUp">TRIM▲</button>
+    <button data-act="spoiler">AÉROF</button><button data-act="rev">REV</button>
+    <button data-act="ap">AP</button><button data-act="caps" id="capsBtn">CAPS</button>
+  </div>
+  <div id="thr"><div id="thrFill"></div><div id="thrKnob"></div><span>GAZ</span></div>
+</div>
+
+<div id="menu">
+  <div class="mwrap">
+    <header>
+      <h1>AVIONISIM</h1>
+      <p>Simulateur de vol 6DOF · physique réaliste · vrais avions</p>
+    </header>
+    <h2>Avion</h2>
+    <div id="cards"></div>
+    <div class="opts">
+      <label>Départ
+        <select id="spawn">
+          <option value="rwyA">AVNS piste 36 (aligné)</option>
+          <option value="rwyB">MNTG piste 09 (montagne)</option>
+          <option value="final">Finale 5 NM AVNS 36</option>
+          <option value="cruise">En croisière</option>
+        </select>
+      </label>
+      <label>Vent (provenance °)<input id="windDir" type="number" min="0" max="360" step="10" value="340"></label>
+      <label>Vent (kt)<input id="windKt" type="number" min="0" max="60" value="6"></label>
+      <label>Turbulence
+        <select id="turb"><option value="0">Aucune</option><option value="1">Légère</option><option value="2">Modérée</option><option value="3">Forte</option></select>
+      </label>
+      <label>Qualité
+        <select id="quality"><option value="0.6">Basse (mobile)</option><option value="1">Moyenne</option><option value="1.5">Haute</option></select>
+      </label>
+      <label class="chk"><input id="aRudder" type="checkbox" checked> Palonnier auto</label>
+      <label class="chk"><input id="aStab" type="checkbox" checked> Auto-trim</label>
+      <label class="chk"><input id="tilt" type="checkbox"> Pilotage par inclinaison</label>
+      <label class="chk"><input id="invert" type="checkbox"> Inverser tangage (tactile)</label>
+    </div>
+    <div class="go">
+      <button id="fly">✈ DÉCOLLER</button>
+      <button id="resume" class="hidden">Reprendre</button>
+    </div>
+    <details class="help">
+      <summary>Commandes</summary>
+      <p><b>Clavier</b> : ↑↓ / W S tangage · ←→ / A D roulis · Q E palonnier · Shift/Ctrl ou +/− gaz (0-9 direct) · F / Y volets · G train · B / Espace freins · [ ] trim · N aérofreins · T reverse · H pilote auto · K parachute CAPS · C vue · P pause · I PFD · R recommencer · M son.</p>
+      <p><b>Mobile</b> : joystick à gauche (tirer = cabrer), gaz à droite, palonnier en bas. Glisser sur l'écran pour regarder autour (cockpit) ou tourner la caméra. Pincer pour zoomer. Manette de jeu supportée.</p>
+      <p><b>Airbus</b> : commandes de vol électriques (loi normale) — le manche commande un taux, l'avion garde son attitude, protections d'incidence et d'inclinaison.</p>
+    </details>
+  </div>
+</div>
+
+<div id="crash" class="hidden">
+  <div class="cbox">
+    <h2>💥 CRASH</h2>
+    <p id="crashMsg"></p>
+    <button id="retry">Recommencer</button>
+    <button id="toMenu">Menu</button>
+  </div>
+</div>
+<div id="rotate">↻ Tourne ton téléphone en paysage</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

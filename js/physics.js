@@ -266,7 +266,7 @@ export class Plane {
         // points durs : bout d'aile, nez, queue, ventre
         const spd = _vp.length();
         if (pt.kind === 'wingtip' || pt.kind === 'nosecone') { if (spd > 8 || vn < -2) return this.crash(pt.kind === 'wingtip' ? 'Bout d\'aile au sol' : 'Impact du nez'); }
-        else if (pt.kind === 'tailstrike') { if (vn < -3) return this.crash('Tail strike violent'); if (this.tailStrike <= 0) this.events.push({ type: 'tailstrike' }); this.tailStrike = 1; }
+        else if (pt.kind === 'tailstrike') { if (vn < -3) return this.crash('Tail strike violent'); if (d.airliner) { if (this.tailStrike <= 0) this.events.push({ type: 'tailstrike' }); this.tailStrike = 1; } }
         else if (pt.kind === 'belly') { if (vn < -3) return this.crash('Impact du fuselage'); if (this.gearPos > 0.95 && vn < -1.5) return this.crash('Train effondré'); }
         if (surfType === 'water') return this.crash('Amerrissage');
         const k = m * G / 0.1, cdmp = 2 * 0.9 * Math.sqrt(k * m / 3);

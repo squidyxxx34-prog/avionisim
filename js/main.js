@@ -3,7 +3,9 @@ import * as THREE from 'three';
 import { AIRCRAFT } from './aircraft.js';
 import { Plane, KT, FT, G } from './physics.js';
 import { computeControls, Autopilot } from './controls.js';
-import { height, surface, AIRPORTS, ils } from './terrain.js';
+import { height, surface, ils, loadArea, T, threshold, FT as TFT } from './terrain.js';
+import { AIRPORTS_DB } from './airports.js';
+import { fetchOSM } from './osm.js';
 import { buildWorld } from './world.js';
 import { buildModel, animateModel } from './models.js';
 import { HUD } from './hud.js';
@@ -15,18 +17,35 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
 // --- réglages persistants
-const DEF = { ac: 'c172', spawn: 'rwyA', windDir: 340, windKt: 6, turb: 1, quality: isTouch ? 0.6 : 1, aRudder: true, aStab: true, tilt: false, invert: false, muted: false, pfd: true };
+const DEF = { ac: 'c172', apt: 'LFMT', rwy: '0:0', spawn: 'rwy', windDir: 340, windKt: 6, turb: 1, quality: isTouch ? 0.6 : 1, aRudder: true, aStab: true, tilt: false, invert: false, muted: false, pfd: true };
 let S = { ...DEF };
 try { S = { ...DEF, ...JSON.parse(localStorage.getItem('avionisim') || '{}') }; } catch { }
+if (!['rwy', 'final', 'cruise'].includes(S.spawn)) S.spawn = 'rwy';
 const save = () => { try { localStorage.setItem('avionisim', JSON.stringify(S)); } catch { } };
 
 // --- rendu
 const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: !isTouch, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, S.quality < 1 ? 1 : S.quality > 1 ? 2 : 1.5));
-renderer.setSize(innerWidth, innerHeight);
+renderer.setSize(innerWidth, innerHeight); renderer.setClearColor('#c4d8ec');
+renderer.shadowMap.enabled = S.quality >= 1; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.1, 90000);
+const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.1, 150000);
 const world = buildWorld(scene, S.quality);
+// reflets du ciel pour les matériaux PBR des avions
+{
+  const pm = new THREE.PMREMGenerator(renderer), es = new THREE.Scene();
+  const sg = new THREE.SphereGeometry(10, 32, 16), col = [], a = sg.attributes.position, c = new THREE.Color();
+  for (let i = 0; i < a.count; i++) { const y = a.getY(i) / 10; if (y > 0) c.set('#cfe0f2').lerp(new THREE.Color('#3a78c8'), Math.pow(y, 0.6)); else c.set('#9aa48a').lerp(new THREE.Color('#4d5a3a'), -y); col.push(c.r, c.g, c.b); }
+  sg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  es.add(new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  scene.environment = pm.fromScene(es, 0.02).texture;
+}
+const sun = world.sun;
+if (renderer.shadowMap.enabled) {
+  sun.castShadow = true; const sz = S.quality > 1 ? 2048 : 1024; sun.shadow.mapSize.set(sz, sz);
+  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
+}
+const SUN_DIR = new THREE.Vector3(0.45, 1, 0.3).normalize();
 const hud = new HUD($('hud'));
 const sound = new Sound(); sound.muted = S.muted;
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); hud.resize(); });
@@ -72,10 +91,35 @@ function buildMenu() {
     b.onclick = () => { S.ac = a.id; save(); buildMenu(); };
     cards.appendChild(b);
   }
+  fillAirports();
   $('spawn').value = S.spawn; $('windDir').value = S.windDir; $('windKt').value = S.windKt; $('turb').value = S.turb; $('quality').value = String(S.quality);
   $('aRudder').checked = S.aRudder; $('aStab').checked = S.aStab; $('tilt').checked = S.tilt; $('invert').checked = S.invert;
 }
+const CC = { FR: 'France', GB: 'Royaume-Uni', NL: 'Pays-Bas', DE: 'Allemagne', ES: 'Espagne', IT: 'Italie', CH: 'Suisse', AT: 'Autriche', PT: 'Portugal', GI: 'Gibraltar', SX: 'Caraïbes', US: 'États-Unis', JP: 'Japon', HK: 'Hong Kong', SG: 'Singapour', AE: 'Émirats', AU: 'Australie', BT: 'Bhoutan', CA: 'Canada', BR: 'Brésil', ZA: 'Afrique du Sud', GR: 'Grèce', TR: 'Turquie', NZ: 'Nouvelle-Zélande', DK: 'Danemark', NO: 'Norvège', IS: 'Islande' };
+function fillAirports() {
+  const sel = $('apt'); if (!sel.options.length) {
+    const groups = {};
+    for (const a of AIRPORTS_DB) (groups[a.cc] = groups[a.cc] || []).push(a);
+    for (const cc of Object.keys(groups)) {
+      const og = document.createElement('optgroup'); og.label = CC[cc] || cc;
+      for (const a of groups[cc]) { const o = document.createElement('option'); o.value = a.icao; o.textContent = `${a.icao} — ${a.name}`; og.appendChild(o); }
+      sel.appendChild(og);
+    }
+    sel.onchange = () => { S.apt = sel.value; S.rwy = '0:0'; fillRunways(); };
+  }
+  sel.value = S.apt; if (!sel.value) { S.apt = AIRPORTS_DB[0].icao; sel.value = S.apt; }
+  fillRunways();
+}
+function fillRunways() {
+  const a = AIRPORTS_DB.find(x => x.icao === S.apt), sel = $('rwy'); sel.innerHTML = '';
+  a.rw.forEach((r, i) => {
+    const len = Math.round(Math.hypot((r.p[2] - r.p[0]) * 111132, (r.p[3] - r.p[1]) * 111320 * Math.cos(r.p[0] * Math.PI / 180)));
+    for (const end of [0, 1]) { const o = document.createElement('option'); o.value = i + ':' + end; o.textContent = `${end ? r.h : r.l}  (${len} m × ${Math.round(r.w)} m)`; sel.appendChild(o); }
+  });
+  sel.value = S.rwy; if (!sel.value) { S.rwy = '0:0'; sel.value = S.rwy; }
+}
 function readMenu() {
+  S.apt = $('apt').value; S.rwy = $('rwy').value;
   S.spawn = $('spawn').value; S.windDir = +$('windDir').value || 0; S.windKt = clamp(+$('windKt').value || 0, 0, 60); S.turb = +$('turb').value;
   const q = +$('quality').value; if (q !== S.quality) { S.quality = q; save(); location.reload(); return false; }
   S.aRudder = $('aRudder').checked; S.aStab = $('aStab').checked; S.tilt = $('tilt').checked; S.invert = $('invert').checked; save();
@@ -94,40 +138,60 @@ function closeMenu() {
   if (isTouch) { try { document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape').catch(() => { })).catch(() => { }); } catch { } }
 }
 
-function startFlight() {
+let loadingArea = null, osmToken = 0;
+async function ensureArea(icao) {
+  if (loadingArea) { await loadingArea.catch(() => { }); }
+  if (T.ready && T.main && T.main.icao === icao) return;
+  loadingArea = loadAreaUI(icao);
+  try { await loadingArea; } finally { loadingArea = null; }
+}
+async function loadAreaUI(icao) {
+  $('loading').classList.remove('hidden');
+  try {
+    await loadArea(icao, (msg) => { $('loadMsg').textContent = msg; });
+    $('loadMsg').textContent = 'Construction de l\'aéroport…';
+    await new Promise(r => setTimeout(r, 20));
+    world.rebuild();
+    const tok = ++osmToken, ap = T.main;
+    fetchOSM(ap).then(d => { if (tok !== osmToken) return; const n = world.applyOSM(ap, d); if (n > 5) hud.show(`${ap.icao} : ${n} éléments réels (taxiways, terminaux)`, 3500, '#5fd0ff'); });
+    // les autres aéroports de la zone : génériques
+  } finally { $('loading').classList.add('hidden'); }
+  if (!T.real) hud.show('Relief réel indisponible (hors ligne) — terrain procédural', 4000, '#ffb020');
+}
+
+async function startFlight() {
   def = AIRCRAFT.find(a => a.id === S.ac) || AIRCRAFT[0];
+  await ensureArea(S.apt);
   if (M) scene.remove(M.group);
   pl = new Plane(def); M = buildModel(def); scene.add(M.group);
   ap.off(); env.turb = S.turb;
   Object.assign(ctl, { flaps: 0, gearDown: true, spoiler: 0, rev: false, chute: false, brake: 0 });
-  const sz = Math.max(def.L, def.b);
   shadow.scale.set(def.b, 1, def.L);
   $('capsBtn').style.display = def.caps ? '' : 'none';
-  const A = AIRPORTS[S.spawn === 'rwyB' ? 1 : 0];
-  const thr = new THREE.Vector3(A.x - A.dir[0] * A.len / 2, A.elev, A.z - A.dir[1] * A.len / 2);
+  const [ri, re] = S.rwy.split(':').map(Number);
+  const rws = T.runways.filter(r => r.ap === T.main), rw = rws[ri] || rws[0], th = threshold(rw, re || 0);
   input.throttle = 0;
-  if (S.spawn === 'rwyA' || S.spawn === 'rwyB') {
-    const p = thr.clone().add(new THREE.Vector3(A.dir[0], 0, A.dir[1]).multiplyScalar(30 + def.L / 2));
-    const g = def.gear; const pitch = g.type === 'tail' ? Math.atan((g.h + g.th) / (g.tz - g.mz)) : 0;
-    pl.pos.set(p.x, A.elev + (g.type === 'tail' ? g.h * Math.cos(pitch) + g.mz * Math.sin(pitch) : g.h) + 0.05, p.z);
-    pl.q.setFromEuler(new THREE.Euler(pitch, -A.hdg * D2R, 0, 'YXZ'));
+  if (S.spawn === 'rwy') {
+    const d0 = 25 + def.L / 2, px = th.x + th.dir[0] * d0, pz = th.z + th.dir[1] * d0;
+    const g = def.gear, pitch = g.type === 'tail' ? Math.atan((g.h + g.th) / (g.tz - g.mz)) : 0;
+    const gy = height(px, pz);
+    pl.pos.set(px, gy + (g.type === 'tail' ? g.h * Math.cos(pitch) + g.mz * Math.sin(pitch) : g.h) + 0.05, pz);
+    pl.q.setFromEuler(new THREE.Euler(pitch, -th.hdg * D2R, 0, 'YXZ'));
     pl.eng.forEach(e => e.n = 0.05);
-    ctl.flaps = def.airliner ? 1 : 0;
-    pl.flapPos = ctl.flaps;
+    ctl.flaps = def.airliner ? 1 : 0; pl.flapPos = ctl.flaps;
   } else if (S.spawn === 'final') {
     ctl.flaps = def.flaps.length - 1; pl.flapPos = ctl.flaps; pl.gearPos = 1;
-    const dist = 5 * 1852, h = Math.tan(3 * D2R) * (dist + 300);
-    const p = thr.clone().add(new THREE.Vector3(-A.dir[0] * dist, h, -A.dir[1] * dist));
-    input.throttle = pl.setTrimmedFlight(p, A.hdg, def.vref + 5, -3);
+    const dist = 5 * 1852, h = th.e + Math.tan(3 * D2R) * (dist + 300);
+    input.throttle = pl.setTrimmedFlight(new THREE.Vector3(th.x - th.dir[0] * dist, Math.max(h, height(th.x - th.dir[0] * dist, th.z - th.dir[1] * dist) + 150), th.z - th.dir[1] * dist), th.hdg, def.vref + 5, -3);
   } else {
     pl.gearPos = def.gear.retract ? 0 : 1; ctl.gearDown = !def.gear.retract;
-    const alt = def.cruise[0] * FT;
-    input.throttle = pl.setTrimmedFlight(new THREE.Vector3(-3000, alt, 16000), 0, def.cruise[1]);
-    if (def.airliner) { ap.engage(pl); }
+    const alt = Math.max(def.cruise[0] * FT, th.e + 1500);
+    input.throttle = pl.setTrimmedFlight(new THREE.Vector3(th.x - th.dir[0] * 15000, alt, th.z - th.dir[1] * 15000), th.hdg, def.cruise[1]);
+    if (def.airliner) ap.engage(pl);
   }
   ctl.throttle = input.throttle;
   callouts.clear(); lastRA = 1e9; camInit = true; flyby = null;
-  hud.show(def.name + ' — ' + (S.spawn.startsWith('rwy') ? 'prêt au décollage, Vr ' + def.vr + ' kt' : S.spawn === 'final' ? 'finale 5 NM, Vref ' + def.vref + ' kt' : 'croisière FL' + Math.round(def.cruise[0] / 100)), 5000, '#ffffff');
+  hud.show(`${def.name} — ${T.main.icao} ${th.id} · ` + (S.spawn === 'rwy' ? 'Vr ' + def.vr + ' kt' : S.spawn === 'final' ? 'finale 5 NM, Vref ' + def.vref + ' kt' : 'croisière FL' + Math.round(def.cruise[0] / 100)), 5000, '#ffffff');
   closeMenu();
 }
 
@@ -187,7 +251,7 @@ function updateCamera(dt) {
     const gh = height(camera.position.x, camera.position.z) + 1.5; if (camera.position.y < gh) camera.position.y = gh;
     camera.up.set(0, 1, 0); camera.lookAt(pl.pos);
   } else if (view === 'tower') {
-    let best = AIRPORTS[0]; for (const a of AIRPORTS) if (pl.pos.distanceTo(a.tower) < pl.pos.distanceTo(best.tower)) best = a;
+    let best = T.airports[0]; for (const a of T.airports) if (a.tower && pl.pos.distanceTo(a.tower) < pl.pos.distanceTo(best.tower)) best = a;
     camera.position.copy(best.tower); camera.up.set(0, 1, 0); camera.lookAt(pl.pos);
     camera.fov = clamp(Math.atan2(sz * 1.8, pl.pos.distanceTo(best.tower)) * 2 / D2R, 1.5, 65);
   } else if (view === 'flyby') {
@@ -234,7 +298,7 @@ function hudState() {
   const tti = vs < -300 ? (ra / -vs) * 60 : 99;
   const iasK = pl.ias / KT;
   const vneDisp = def.mmo ? Math.min(def.vne, iasK * def.mmo / Math.max(pl.mach, 0.01)) : def.vne;
-  const il = ils(pl.pos.x, pl.pos.y, pl.pos.z);
+  const il = ils(pl.pos.x, pl.pos.y, pl.pos.z, e.hdg);
   return {
     ias: iasK, alt: pl.pos.y / FT, vs, hdg: e.hdg, gs, mach: pl.mach, g: pl.nz, nmax: def.nmax,
     pitch: e.pitch / D2R, bank: e.bank / D2R, fpa, drift, alpha: pl.alpha / D2R, radAlt: Math.max(0, ra),
@@ -299,7 +363,13 @@ function frame(now) {
     const gh = height(pl.pos.x, pl.pos.z), agl = pl.pos.y - gh;
     shadow.position.set(pl.pos.x, Math.max(gh, 0.2) + 0.12, pl.pos.z);
     const e = pl.euler(); shadow.rotation.y = -e.hdg * D2R;
-    shadow.material.opacity = clamp(0.35 - agl / (Math.max(def.b, def.L) * 6), 0, 0.35); shadow.visible = shadow.material.opacity > 0.01;
+    shadow.material.opacity = clamp(0.35 - agl / (Math.max(def.b, def.L) * 6), 0, 0.35); shadow.visible = !renderer.shadowMap.enabled && shadow.material.opacity > 0.01;
+    if (renderer.shadowMap.enabled) {
+      const sz = Math.max(def.b, def.L) * 0.75 + 4, cam = sun.shadow.camera;
+      sun.target.position.copy(pl.pos); sun.position.copy(pl.pos).addScaledVector(SUN_DIR, 400);
+      cam.left = -sz; cam.right = sz; cam.top = sz; cam.bottom = -sz; cam.near = 1; cam.far = 400 + Math.min(agl * 2, 1200) + 50; cam.updateProjectionMatrix();
+      sun.castShadow = agl < 600;
+    }
     updateCamera(dt);
     const hs = hudState();
     hud.draw(running || pl.crashed ? hs : null);
@@ -307,9 +377,9 @@ function frame(now) {
     if (!running) sound.update({ type: def.engine.type, n: 0, tas: 0, crashed: true }, dt);
   } else {
     // écran d'accueil : survol lent de l'aéroport
-    const t = now / 1000 * 0.03;
-    camera.position.set(Math.sin(t) * 2600, AIRPORTS[0].elev + 420, Math.cos(t) * 2600 + 600);
-    camera.lookAt(0, AIRPORTS[0].elev, 0); camera.updateProjectionMatrix();
+    const t = now / 1000 * 0.03, el = T.main ? T.main.elev * TFT : 0;
+    camera.position.set(Math.sin(t) * 3200, el + 520, Math.cos(t) * 3200);
+    camera.lookAt(0, el, 0); camera.updateProjectionMatrix();
     hud.draw(null);
   }
   world.update(camera);
@@ -319,4 +389,5 @@ function frame(now) {
 $('muteBtn').textContent = S.muted ? '🔇' : '🔊';
 buildMenu();
 requestAnimationFrame(frame);
-window.__sim = { get pl() { return pl; }, startFlight, action, S, setView: (v) => { view = v; camInit = true; } };
+ensureArea(S.apt).catch(() => { });
+window.__sim = { get pl() { return pl; }, get M() { return M; }, scene, camera, THREE, input, startFlight, action, S, setView: (v) => { view = v; camInit = true; } };

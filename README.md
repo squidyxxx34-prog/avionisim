@@ -23,6 +23,16 @@ Simulateur de vol web **6 degrés de liberté**, jouable sur mobile et PC, sans 
 
 Masse, surface alaire, envergure, poussée/puissance, Vne/Vmo/Mmo, plafond, vitesses Vr/Vref et volets proviennent des données constructeur.
 
+## Vrais aéroports
+55 aéroports réels (données pistes OurAirports : coordonnées des seuils, cap vrai, longueur, largeur, élévation) — Paris CDG/Orly, Nice, Marseille, Lyon, Toulouse, Montpellier, **Courchevel** (piste en pente), Londres, Amsterdam, Francfort, Zurich, Genève, Innsbruck, Madère, Gibraltar, **Saint-Martin**, JFK, LAX, SFO, Haneda, Hong Kong, Dubaï, Sydney, **Paro**, Queenstown…
+- **Relief réel** chargé à la volée (tuiles d'élévation Terrarium / AWS Open Data) sur 64 km + anneau basse résolution sur 200 km, mer détectée automatiquement
+- **Taxiways, parkings, terminaux, hangars et tour réels** depuis OpenStreetMap (Overpass API) quand disponible, aéroport générique sinon
+- Pistes texturées avec vrais identifiants (08L/26R…), seuils, zones de toucher, PAPI 4 feux et rampes d'approche, ILS virtuel sur chaque seuil
+- Relief procédural de secours hors ligne
+
+## Modèles 3D
+Fuselage profilé avec **livrée texturée** (hublots, portes, pare-brise, titres, immatriculation), ailes à **profil NACA** avec cassure, winglets/sharklets, carénages de rails de volets, **nacelles avec soufflante animée** et cône d'éjection, hélices à pales vrillées, **trains articulés** (rentrée animée, bogies 4/6 roues, carénages de roues), feux de navigation / strobes / anticollision, gouvernes mobiles, parachute CAPS, matériaux PBR avec reflets du ciel et **ombres portées**.
+
 ## Physique
 - Corps rigide 6DOF (intégration 200 Hz), tenseur d'inertie dérivé de la masse et des dimensions
 - Atmosphère ISA, conversion CAS ↔ TAS avec compressibilité, nombre de Mach
@@ -41,7 +51,6 @@ Masse, surface alaire, envergure, poussée/puissance, Vne/Vmo/Mmo, plafond, vite
 - PFD : horizon, bandes vitesse/altitude, VSI, cap, vecteur vitesse, ILS virtuel, radio-altimètre
 - Alertes STALL, OVERSPEED, PULL UP, SINK RATE, BANK ANGLE, train ; annonces radio-altimètre (airliners)
 - Note de l'atterrissage (ft/min, G)
-- 2 aéroports avec PAPI, terrain procédural (montagnes, mer, forêts, ville), nuages
 
 ## Commandes
 **Clavier** : ↑↓/W S tangage · ←→/A D roulis · Q E palonnier · Shift/Ctrl ou +/− gaz (0-9) · F/Y volets · G train · B/Espace freins · [ ] trim · N aérofreins · T reverse · H AP · K CAPS · C vue · P pause · R reset · M son  

@@ -45,11 +45,12 @@
     <h2>Avion</h2>
     <div id="cards"></div>
     <div class="opts">
+      <label>Aéroport<select id="apt"></select></label>
+      <label>Piste<select id="rwy"></select></label>
       <label>Départ
         <select id="spawn">
-          <option value="rwyA">AVNS piste 36 (aligné)</option>
-          <option value="rwyB">MNTG piste 09 (montagne)</option>
-          <option value="final">Finale 5 NM AVNS 36</option>
+          <option value="rwy">Aligné sur la piste</option>
+          <option value="final">Finale 5 NM</option>
           <option value="cruise">En croisière</option>
         </select>
       </label>
@@ -87,6 +88,7 @@
     <button id="toMenu">Menu</button>
   </div>
 </div>
+<div id="loading" class="hidden"><div class="spin"></div><p id="loadMsg">Chargement…</p></div>
 <div id="rotate">↻ Tourne ton téléphone en paysage</div>
 
 <script type="module" src="js/main.js"></script>

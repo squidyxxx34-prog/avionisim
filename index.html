@@ -9,7 +9,7 @@
 <title>AVIONISIM — simulateur de vol</title>
 <link rel="stylesheet" href="style.css">
 <link rel="manifest" href="manifest.json">
-<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }</script>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "trystero": "https://cdn.jsdelivr.net/npm/trystero@0.27.0/+esm" } }</script>
 </head>
 <body>
 <canvas id="gl"></canvas>
@@ -21,6 +21,7 @@
   <button data-act="pause" title="Pause (P)">⏸</button>
   <button data-act="mute" id="muteBtn" title="Son (M)">🔊</button>
   <button data-act="pfd" title="PFD (I)">PFD</button>
+  <button data-act="chat" id="chatBtn" title="Chat (Entrée)">💬</button>
 </div>
 
 <div id="touch" class="hidden">
@@ -54,6 +55,9 @@
           <option value="cruise">En croisière</option>
         </select>
       </label>
+      <label>Pseudo<input id="pname" type="text" maxlength="16" placeholder="Pilote"></label>
+      <label class="chk"><input id="mp" type="checkbox"> 🌐 Multijoueur</label>
+      <label>Salon (vide = public)<input id="room" type="text" maxlength="20" placeholder="public"></label>
       <label>Vent (provenance °)<input id="windDir" type="number" min="0" max="360" step="10" value="340"></label>
       <label>Vent (kt)<input id="windKt" type="number" min="0" max="60" value="6"></label>
       <label>Turbulence
@@ -73,7 +77,8 @@
     </div>
     <details class="help">
       <summary>Commandes</summary>
-      <p><b>Clavier</b> : ↑↓ / W S tangage · ←→ / A D roulis · Q E palonnier · Shift/Ctrl ou +/− gaz (0-9 direct) · F / Y volets · G train · B / Espace freins · [ ] trim · N aérofreins · T reverse · H pilote auto · K parachute CAPS · C vue · P pause · I PFD · R recommencer · M son.</p>
+      <p><b>Clavier</b> : ↑↓ / W S tangage · ←→ / A D roulis · Q E palonnier · Shift/Ctrl ou +/− gaz (0-9 direct) · F / Y volets · G train · B / Espace freins · [ ] trim · N aérofreins · T reverse · H pilote auto · K parachute CAPS · C vue · P pause · I PFD · R recommencer · M son · Entrée chat.</p>
+      <p><b>Multijoueur</b> : coche 🌐, choisis un pseudo. Tous les joueurs du même aéroport (et du même salon) se voient en direct, connexion P2P directe entre navigateurs, sans compte ni serveur.</p>
       <p><b>Mobile</b> : joystick à gauche (tirer = cabrer), gaz à droite, palonnier en bas. Glisser sur l'écran pour regarder autour (cockpit) ou tourner la caméra. Pincer pour zoomer. Manette de jeu supportée.</p>
       <p><b>Airbus</b> : commandes de vol électriques (loi normale) — le manche commande un taux, l'avion garde son attitude, protections d'incidence et d'inclinaison.</p>
     </details>

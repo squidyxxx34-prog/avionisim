@@ -6,6 +6,7 @@ import { computeControls, Autopilot } from './controls.js';
 import { height, surface, ils, loadArea, T, threshold, FT as TFT } from './terrain.js';
 import { AIRPORTS_DB } from './airports.js';
 import { fetchOSM } from './osm.js';
+import { Multi } from './multiplayer.js';
 import { buildWorld } from './world.js';
 import { buildModel, animateModel } from './models.js';
 import { HUD } from './hud.js';
@@ -17,7 +18,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
 // --- réglages persistants
-const DEF = { ac: 'c172', apt: 'LFMT', rwy: '0:0', spawn: 'rwy', windDir: 340, windKt: 6, turb: 1, quality: isTouch ? 0.6 : 1, aRudder: true, aStab: true, tilt: false, invert: false, muted: false, pfd: true };
+const DEF = { ac: 'c172', apt: 'LFMT', rwy: '0:0', spawn: 'rwy', windDir: 340, windKt: 6, turb: 1, quality: isTouch ? 0.6 : 1, aRudder: true, aStab: true, tilt: false, invert: false, muted: false, pfd: true, pname: '', mp: false, room: '' };
 let S = { ...DEF };
 try { S = { ...DEF, ...JSON.parse(localStorage.getItem('avionisim') || '{}') }; } catch { }
 if (!['rwy', 'final', 'cruise'].includes(S.spawn)) S.spawn = 'rwy';
@@ -77,6 +78,15 @@ const env = {
 };
 
 const input = new Input(action);
+const mpLocal = new URLSearchParams(location.search).get('mp') === 'local';
+const chatLog = [];
+const multi = new Multi(scene, AIRCRAFT, (ev) => {
+  if (ev.type === 'chat') { chatLog.push({ t: performance.now(), txt: `${ev.name} : ${ev.text}` }); if (chatLog.length > 6) chatLog.shift(); }
+  else if (ev.type === 'joinedPeer') hud.show(`🌐 ${ev.name} a rejoint`, 2500, '#5fd0ff');
+  else if (ev.type === 'left') hud.show(`🌐 ${ev.name} est parti`, 2500, '#8fa3bf');
+  else if (ev.type === 'joined') hud.show(`🌐 Salon ${ev.room} — en attente d'autres pilotes…`, 3500, '#5fd0ff');
+  else if (ev.type === 'error') hud.show(ev.msg, 3500, '#ffb020');
+});
 
 // --- menu
 function buildMenu() {
@@ -93,6 +103,7 @@ function buildMenu() {
   }
   fillAirports();
   $('spawn').value = S.spawn; $('windDir').value = S.windDir; $('windKt').value = S.windKt; $('turb').value = S.turb; $('quality').value = String(S.quality);
+  $('pname').value = S.pname; $('mp').checked = S.mp; $('room').value = S.room;
   $('aRudder').checked = S.aRudder; $('aStab').checked = S.aStab; $('tilt').checked = S.tilt; $('invert').checked = S.invert;
 }
 const CC = { FR: 'France', GB: 'Royaume-Uni', NL: 'Pays-Bas', DE: 'Allemagne', ES: 'Espagne', IT: 'Italie', CH: 'Suisse', AT: 'Autriche', PT: 'Portugal', GI: 'Gibraltar', SX: 'Caraïbes', US: 'États-Unis', JP: 'Japon', HK: 'Hong Kong', SG: 'Singapour', AE: 'Émirats', AU: 'Australie', BT: 'Bhoutan', CA: 'Canada', BR: 'Brésil', ZA: 'Afrique du Sud', GR: 'Grèce', TR: 'Turquie', NZ: 'Nouvelle-Zélande', DK: 'Danemark', NO: 'Norvège', IS: 'Islande' };
@@ -122,6 +133,7 @@ function readMenu() {
   S.apt = $('apt').value; S.rwy = $('rwy').value;
   S.spawn = $('spawn').value; S.windDir = +$('windDir').value || 0; S.windKt = clamp(+$('windKt').value || 0, 0, 60); S.turb = +$('turb').value;
   const q = +$('quality').value; if (q !== S.quality) { S.quality = q; save(); location.reload(); return false; }
+  S.pname = $('pname').value.trim(); S.mp = $('mp').checked; S.room = $('room').value.trim().replace(/[^\w-]/g, '').slice(0, 20);
   S.aRudder = $('aRudder').checked; S.aStab = $('aStab').checked; S.tilt = $('tilt').checked; S.invert = $('invert').checked; save();
   return true;
 }
@@ -172,7 +184,7 @@ async function startFlight() {
   const rws = T.runways.filter(r => r.ap === T.main), rw = rws[ri] || rws[0], th = threshold(rw, re || 0);
   input.throttle = 0;
   if (S.spawn === 'rwy') {
-    const d0 = 25 + def.L / 2, px = th.x + th.dir[0] * d0, pz = th.z + th.dir[1] * d0;
+    const d0 = 25 + def.L / 2 + (S.mp ? Math.random() * 250 : 0), px = th.x + th.dir[0] * d0, pz = th.z + th.dir[1] * d0;
     const g = def.gear, pitch = g.type === 'tail' ? Math.atan((g.h + g.th) / (g.tz - g.mz)) : 0;
     const gy = height(px, pz);
     pl.pos.set(px, gy + (g.type === 'tail' ? g.h * Math.cos(pitch) + g.mz * Math.sin(pitch) : g.h) + 0.05, pz);
@@ -190,6 +202,8 @@ async function startFlight() {
     if (def.airliner) ap.engage(pl);
   }
   ctl.throttle = input.throttle;
+  if (S.mp) { const rid = `${T.main.icao}-${S.room || 'public'}`; if (multi.room !== rid || !multi.active) multi.join(rid, S.pname || 'Pilote', mpLocal); else multi.name = S.pname || 'Pilote'; }
+  else if (multi.active) { multi.leave(); multi.room = null; }
   callouts.clear(); lastRA = 1e9; camInit = true; flyby = null;
   hud.show(`${def.name} — ${T.main.icao} ${th.id} · ` + (S.spawn === 'rwy' ? 'Vr ' + def.vr + ' kt' : S.spawn === 'final' ? 'finale 5 NM, Vref ' + def.vref + ' kt' : 'croisière FL' + Math.round(def.cruise[0] / 100)), 5000, '#ffffff');
   closeMenu();
@@ -222,6 +236,10 @@ function action(a) {
     case 'trimDn': pl.trim = clamp(pl.trim - 0.03, -0.6, 0.6); break;
     case 'reset': startFlight(); break;
     case 'pfd': S.pfd = !S.pfd; save(); break;
+    case 'chat': {
+      if (!multi.active) { hud.show('Active le multijoueur dans le menu', 2000, '#ffb020'); break; }
+      input.keys.clear(); const t = prompt('Message aux autres pilotes :'); if (t && t.trim()) multi.chat(t.trim()); break;
+    }
   }
 }
 
@@ -313,6 +331,7 @@ function hudState() {
     pullUp: airborne && tti < 12 && ra < 2000 && !(landingCfg && vs > -1600), sink: airborne && vs < -2200 && ra < 2500,
     bankWarn: airborne && Math.abs(e.bank / D2R) > (def.airliner ? 35 : 60), tailStrike: pl.tailStrike > 0,
     gearWarn: def.gear.retract && pl.gearPos < 1 && airborne && ra < 700 && vs < 0 && ctl.throttle < 0.35,
+    mp: multi.active ? { n: multi.count, list: multi.listText(pl.pos), room: multi.room } : null, chat: chatLog.filter(c => performance.now() - c.t < 15000).map(c => c.txt),
     chute: pl.chute, crashed: pl.crashed, paused, view, showPfd: S.pfd, ils: il && il.dist < 25000 ? il : null,
     wind: String(S.windDir).padStart(3, '0') + '/' + S.windKt,
   };
@@ -371,6 +390,7 @@ function frame(now) {
       sun.castShadow = agl < 600;
     }
     updateCamera(dt);
+    if (multi.active) { multi.send(pl, now, T.main && T.main.icao); multi.update(dt, camera, pl.pos); }
     const hs = hudState();
     hud.draw(running || pl.crashed ? hs : null);
     sound.update({ type: def.engine.type, n: pl.eng[0].n, tas: pl.tas, stall: hs.stallWarn || hs.stall > 0.05, overspeed: hs.ias > hs.vne, crashed: pl.crashed, inside: view === 'cockpit', ground: pl.onGround }, dt);

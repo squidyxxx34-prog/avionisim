@@ -33,6 +33,10 @@ Masse, surface alaire, envergure, poussée/puissance, Vne/Vmo/Mmo, plafond, vite
 ## Modèles 3D
 Fuselage profilé avec **livrée texturée** (hublots, portes, pare-brise, titres, immatriculation), ailes à **profil NACA** avec cassure, winglets/sharklets, carénages de rails de volets, **nacelles avec soufflante animée** et cône d'éjection, hélices à pales vrillées, **trains articulés** (rentrée animée, bogies 4/6 roues, carénages de roues), feux de navigation / strobes / anticollision, gouvernes mobiles, parachute CAPS, matériaux PBR avec reflets du ciel et **ombres portées**.
 
+## Multijoueur
+Coche 🌐 dans le menu, choisis un pseudo (et un salon privé si tu veux). Tous les pilotes du même aéroport et du même salon se voient en direct : avions détaillés avec gouvernes, train, volets et hélices synchronisés, étiquette (pseudo, avion, niveau de vol, vitesse, distance), liste des pilotes et chat (Entrée / 💬).
+Connexion **P2P WebRTC** directe entre navigateurs ([Trystero](https://github.com/dmotz/trystero), découverte via relais Nostr publics) : aucun serveur, aucun compte. État envoyé 8×/s, extrapolation + lissage côté réception. Debug même navigateur : `?mp=local`.
+
 ## Physique
 - Corps rigide 6DOF (intégration 200 Hz), tenseur d'inertie dérivé de la masse et des dimensions
 - Atmosphère ISA, conversion CAS ↔ TAS avec compressibilité, nombre de Mach

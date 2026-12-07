@@ -65,6 +65,19 @@ export class HUD {
       g.fillStyle = this.toast.color; g.fillText(this.toast.msg, W / 2, H * 0.3);
     }
     g.textAlign = 'left';
+    // multijoueur : liste des pilotes + chat
+    if (s.mp) {
+      g.font = `700 ${mobile ? 10 : 12}px system-ui`;
+      const lines = [`🌐 ${s.mp.n} autre${s.mp.n > 1 ? 's' : ''} pilote${s.mp.n > 1 ? 's' : ''} · ${s.mp.room}`, ...s.mp.list.slice(0, 6)];
+      const lw = Math.max(...lines.map(l => g.measureText(l).width)) + 16, lh = mobile ? 15 : 17, lx = W - lw - 8, ly = (mobile ? 50 : 56);
+      g.fillStyle = 'rgba(8,12,20,0.55)'; rr(g, lx, ly, lw, lines.length * lh + 8, 8); g.fill();
+      lines.forEach((l, i) => { g.fillStyle = i ? '#ffffff' : '#5fd0ff'; g.font = `${i ? 600 : 700} ${mobile ? 10 : 12}px system-ui`; g.fillText(l, lx + 8, ly + 4 + lh * (i + 0.5)); });
+    }
+    if (s.chat && s.chat.length) {
+      g.font = `600 ${mobile ? 11 : 13}px system-ui`;
+      const lh = mobile ? 16 : 19, cy = H * (mobile ? 0.42 : 0.55);
+      s.chat.forEach((c, i) => { const tw = g.measureText(c).width + 14; g.fillStyle = 'rgba(8,12,20,0.6)'; rr(g, W / 2 - tw / 2, cy + i * (lh + 3) - lh / 2, tw, lh, 6); g.fill(); g.fillStyle = '#e8f6ff'; g.textAlign = 'center'; g.fillText(c, W / 2, cy + i * (lh + 3)); g.textAlign = 'left'; });
+    }
     // PFD
     if (s.view === 'cockpit' && mobile) {
       const top = y + bh + 6, ph = Math.max(110, Math.min(H - top - 165, W * 0.3 * 0.78)), pw = ph / 0.78;

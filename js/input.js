@@ -12,7 +12,7 @@ export class Input {
   }
 
   setupKeys() {
-    const map = { KeyF: 'flapsDn', KeyY: 'flapsUp', KeyG: 'gear', KeyC: 'view', KeyP: 'pause', KeyH: 'ap', KeyN: 'spoiler', KeyT: 'rev', KeyK: 'caps', Escape: 'menu', BracketLeft: 'trimDn', BracketRight: 'trimUp', KeyM: 'mute', KeyR: 'reset', KeyI: 'pfd' };
+    const map = { KeyF: 'flapsDn', KeyY: 'flapsUp', KeyG: 'gear', KeyC: 'view', KeyP: 'pause', KeyH: 'ap', KeyN: 'spoiler', KeyT: 'rev', KeyK: 'caps', Escape: 'menu', BracketLeft: 'trimDn', BracketRight: 'trimUp', KeyM: 'mute', KeyR: 'reset', KeyI: 'pfd', Enter: 'chat' };
     addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
       if (!e.repeat && map[e.code]) { this.onAction(map[e.code]); }
